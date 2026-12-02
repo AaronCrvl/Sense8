@@ -118,8 +118,13 @@ PAGINA = os.sysconf('SC_PAGE_SIZE')
 # processos da sessão gráfica, áudio e afins: nunca são pausados
 SESSAO_NOMES = {'(sd-pam)', 'Xorg', 'Xwayland', 'pulseaudio', 'wireplumber', 'reaper', 'kgx', 'ptyxis', 'bwrap', 'tempguard.sh'}
 SESSAO_PREFIXOS = ('gnome-', 'gsd-', 'gdm', 'mutter', 'pipewire', 'dbus', 'systemd', 'xdg-', 'at-spi', 'gvfs',
-                   'ibus', 'evolution', 'flatpak', 'steam', 'pressure-vessel', 'spotify')
-SESSAO_CMD = ('spotify', 'tempguard', 'monitor-temperatura', 'MSBuild.dll', 'VBCSCompiler')
+                   'ibus', 'evolution', 'flatpak', 'steam', 'pressure-vessel', 'spotify', 'gpaste')
+SESSAO_CMD = ('spotify', 'tempguard', 'monitor-temperatura', 'MSBuild.dll', 'VBCSCompiler',
+              'camera/camera.py')   # Câmera: pausar no meio de uma gravação estraga o vídeo e dessincroniza o áudio
+# apps do usuário feitos em Python aparecem como "python3" no /proc: mostra o nome de verdade
+APPS_PYTHON = {'camera.py': 'Câmera', 'fundo.py': 'Fundo vivo', 'writesome.py': 'WriteSome', 'pomodoro.py': 'Pomodoro',
+               'calendario.py': 'Calendário', 'tunel.py': 'Túnel', 'monitor.py': 'Sense8',
+               'bandeja.py': 'Sense8 (barra)'}
 
 CSS = b"""
 window.background { background-color: mix(@window_bg_color, #f4a261, 0.06); }
@@ -624,9 +629,20 @@ class LeitorProcs:
                     cmd = ''
             if cmd is not None:
                 cmds[chave] = cmd
+                if nome.startswith('python') and cmd:
+                    nome = nome_python(cmd, nome)
             procs[pid] = Proc(pid, int(c[1]), nome, c[0], inicio, cpu, int(c[21]) * PAGINA, uid, cmd or '')
         self.antes, self.t_antes, self.cmds = jiffies, agora, cmds
         return procs
+
+
+def nome_python(cmd, padrao):
+    """'python3 .../camera/camera.py' -> 'Câmera'; script desconhecido vira o nome do arquivo."""
+    for parte in cmd.split(' ')[1:3]:
+        if parte.endswith('.py'):
+            base = os.path.basename(parte)
+            return APPS_PYTHON.get(base, base)
+    return padrao
 
 
 def mesmo_processo(pid, inicio):
