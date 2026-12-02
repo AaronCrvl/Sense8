@@ -5,6 +5,7 @@ import json
 import math
 import os
 import signal
+import subprocess
 import sys
 import time
 import traceback
@@ -23,6 +24,8 @@ ESTADO = os.path.expanduser('~/.local/state/monitor-temperatura/pausados.json')
 CONFIG = os.path.expanduser('~/.config/monitor-temperatura/config.json')
 HIST = os.path.expanduser('~/.local/state/monitor-temperatura/historico.json')
 HOJE = os.path.expanduser('~/.local/state/monitor-temperatura/hoje.json')
+AGORA = os.path.expanduser('~/.local/state/monitor-temperatura/agora.json')   # lido pelo indicador da barra
+BANDEJA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'bandeja.py')
 AUTOSTART = os.path.expanduser('~/.config/autostart/io.github.aaroncrvl.MonitorTemperatura.desktop')
 INTERVALO = 3          # segundos
 PONTOS = 20            # 20 x 3s = último minuto
@@ -72,9 +75,9 @@ SESSAO_CMD = ('spotify', 'tempguard', 'monitor-temperatura', 'MSBuild.dll', 'VBC
 CSS = b"""
 window.background { background-color: mix(@window_bg_color, #f4a261, 0.06); }
 headerbar { background: none; box-shadow: none; }
-.temp { font-family: Quicksand, sans-serif; font-size: 68px; font-weight: 700; }
-.media { font-family: Quicksand, sans-serif; font-size: 46px; font-weight: 700; }
-.pequena { font-family: Quicksand, sans-serif; font-size: 34px; font-weight: 700; }
+.temp { font-family: Cantarell, sans-serif; font-size: 64px; font-weight: 300; letter-spacing: -2px; font-feature-settings: "tnum"; }
+.media { font-family: Cantarell, sans-serif; font-size: 44px; font-weight: 300; letter-spacing: -1px; font-feature-settings: "tnum"; }
+.pequena { font-family: Cantarell, sans-serif; font-size: 32px; font-weight: 400; letter-spacing: -1px; font-feature-settings: "tnum"; }
 .frio { color: #4fae8a; }
 .morno { color: #d9933f; }
 .quente { color: #d95f52; }
@@ -83,11 +86,11 @@ headerbar { background: none; box-shadow: none; }
 .heroi.morno-fundo { background-color: alpha(#d9933f, 0.12); }
 .heroi.quente-fundo { background-color: alpha(#d95f52, 0.14); }
 .cartao { padding: 14px 16px; border-radius: 18px; background-color: alpha(currentColor, 0.05); }
-.titulo { font-family: Quicksand, sans-serif; font-weight: 700; font-size: 13px; opacity: 0.75; }
+.titulo { font-weight: 700; font-size: 12px; letter-spacing: 0.4px; opacity: 0.7; }
 .suave { font-size: 12px; opacity: 0.65; }
 .hora { font-family: monospace; font-size: 11px; opacity: 0.55; }
 .chip { padding: 6px 10px; border-radius: 14px; background-color: alpha(currentColor, 0.06); }
-.chip-valor { font-family: Quicksand, sans-serif; font-weight: 700; font-size: 16px; }
+.chip-valor { font-weight: 600; font-size: 15px; font-feature-settings: "tnum"; }
 .chip-nome { font-size: 10px; font-weight: 600; opacity: 0.6; }
 .pilula { padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; background-color: alpha(currentColor, 0.08); }
 .pilula.ok { background-color: alpha(#4fae8a, 0.20); color: #3d9474; }
@@ -102,8 +105,8 @@ levelbar.fina trough { min-height: 6px; }
 .seletor button { border-radius: 999px; min-height: 26px; padding: 0 10px; background: none; box-shadow: none; }
 .seletor button:hover { background-color: alpha(currentColor, 0.07); }
 .seletor button:checked { background-color: alpha(DESTAQUE, 0.24); color: DESTAQUE; }
-.seletor button:checked label { font-family: Quicksand, sans-serif; font-weight: 700; }
-.posicao { font-family: Quicksand, sans-serif; font-weight: 700; font-size: 11px; padding: 0 8px; border-radius: 999px;
+.seletor button:checked label { font-weight: 700; }
+.posicao { font-weight: 700; font-size: 11px; padding: 0 8px; border-radius: 999px;
            background-color: alpha(DESTAQUE, 0.22); color: DESTAQUE; }
 .organizando .cartao { border: 1px dashed alpha(currentColor, 0.28); }
 .cartao.alvo { background-color: alpha(DESTAQUE, 0.16); }
@@ -218,22 +221,24 @@ class Diario:
 
 
 def carregar_historico(arquivo=None):
-    """Últimos 15 min salvos; o tempo em que o app ficou fechado é descontado."""
+    """Últimos 15 min salvos, como [(temp, hora)]; o tempo em que o app ficou fechado é descontado."""
     try:
         with open(arquivo or HIST) as f:
             salvo = json.load(f)
         perdidos = int((time.time() - salvo['salvo_em']) // INTERVALO)
         temps = [int(t) for t in salvo['temps']]
+        horas = salvo.get('horas') or [salvo['salvo_em'] - (len(temps) - 1 - i) * INTERVALO for i in range(len(temps))]
     except (OSError, ValueError, KeyError, TypeError):
         return []
-    return temps[-(HISTORICO - perdidos):] if perdidos < HISTORICO else []
+    pares = list(zip(temps, horas))
+    return pares[-(HISTORICO - perdidos):] if perdidos < HISTORICO else []
 
 
-def salvar_historico(historico, arquivo=None):
+def salvar_historico(historico, arquivo=None, horas=None):
     arquivo = arquivo or HIST
     os.makedirs(os.path.dirname(arquivo), exist_ok=True)
     with open(arquivo, 'w') as f:
-        json.dump({'salvo_em': time.time(), 'temps': list(historico)}, f)
+        json.dump({'salvo_em': time.time(), 'temps': list(historico), 'horas': list(horas or [])}, f)
 
 
 def iniciar_com_sistema(ligar, arquivo=None):
@@ -518,7 +523,7 @@ def retomar_esquecidos(arquivo=ESTADO):
 def ler_config():
     padrao = {'modo': 'Normal', 'janela_grafico': 5, 'contramedidas': False, 'contramedidas_jogo': True,
               'ordem': list(CARTOES), 'minimizados': [], 'limites': {}, 'tema': 'sistema', 'destaque': 'pessego',
-              'segundo_plano': True, 'avisou_segundo_plano': False}
+              'segundo_plano': True, 'avisou_segundo_plano': False, 'bandeja': True}
     try:
         with open(CONFIG) as f:
             padrao.update(json.load(f))
@@ -544,11 +549,20 @@ def salvar_config(config):
 class Grafico(Gtk.DrawingArea):
     cor = (0.89, 0.55, 0.35)
 
-    def __init__(self, historico, pontos=PONTOS, altura=90, linhas=(LIMITE,)):
+    def __init__(self, historico, pontos=PONTOS, altura=90, linhas=(LIMITE,), horas=None):
         super().__init__()
-        self.historico, self.pontos, self.linhas = historico, pontos, linhas
+        self.historico, self.pontos, self.linhas, self.horas = historico, pontos, linhas, horas
+        self.mouse = None
         self.set_content_height(altura)
         self.set_draw_func(self.desenhar)
+        movimento = Gtk.EventControllerMotion()
+        movimento.connect('motion', lambda _c, x, _y: self.passar(x))
+        movimento.connect('leave', lambda *_: self.passar(None))
+        self.add_controller(movimento)
+
+    def passar(self, x):
+        self.mouse = x
+        self.queue_draw()
 
     def desenhar(self, area, cr, largura, altura):
         # fundo com cantos arredondados, que também recorta a curva
@@ -599,13 +613,57 @@ class Grafico(Gtk.DrawingArea):
         cr.close_path()
         cr.set_source_rgba(*self.cor, 0.16)
         cr.fill()
+        if self.mouse is not None:
+            self.desenhar_dica(cr, largura, pontos, x0, passo, y)
+
+    def desenhar_dica(self, cr, largura, pontos, x0, passo, y):
+        """Linha, ponto e balão com temperatura x hora no ponto mais perto do mouse."""
+        i = max(0, min(len(pontos) - 1, round((self.mouse - x0) / passo)))
+        px, v, altura = x0 + i * passo, pontos[i], self.get_height()
+        horas = list(self.horas)[-len(pontos):] if self.horas else []
+        quando = horas[i] if len(horas) == len(pontos) else time.time() - (len(pontos) - 1 - i) * INTERVALO
+
+        cr.set_source_rgba(0.5, 0.5, 0.5, 0.55)
+        cr.set_line_width(1)
+        cr.set_dash([3, 3])
+        cr.move_to(px, 0); cr.line_to(px, altura); cr.stroke()
+        cr.set_dash([])
+        cr.arc(px, y(v), 4.5, 0, 2 * math.pi)
+        cr.set_source_rgba(*self.cor, 1)
+        cr.fill_preserve()
+        cr.set_source_rgba(1, 1, 1, 0.9)
+        cr.set_line_width(2)
+        cr.stroke()
+
+        texto = f'{v}°C  ·  {time.strftime("%H:%M:%S", time.localtime(quando))}'
+        cr.select_font_face('Cantarell', 0, 1)
+        cr.set_font_size(12)
+        ext = cr.text_extents(texto)
+        w, h = ext.width + 18, 24
+        bx = min(max(px - w / 2, 4), largura - w - 4)
+        by = y(v) - h - 10 if y(v) - h - 10 >= 4 else min(y(v) + 10, altura - h - 4)
+        r = 8
+        cr.new_sub_path()
+        cr.arc(bx + w - r, by + r, r, -math.pi / 2, 0)
+        cr.arc(bx + w - r, by + h - r, r, 0, math.pi / 2)
+        cr.arc(bx + r, by + h - r, r, math.pi / 2, math.pi)
+        cr.arc(bx + r, by + r, r, math.pi, 3 * math.pi / 2)
+        cr.close_path()
+        cr.set_source_rgba(0.12, 0.11, 0.10, 0.92)
+        cr.fill()
+        cr.set_source_rgba(1, 1, 1, 0.95)
+        cr.move_to(bx + 9 - ext.x_bearing, by + h / 2 - ext.height / 2 - ext.y_bearing)
+        cr.show_text(texto)
 
 
 class Janela(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title='Monitor de Temperatura')
         self.config = ler_config()
-        self.historico = deque(carregar_historico(), maxlen=HISTORICO)
+        pares = carregar_historico()
+        self.historico = deque((t for t, _ in pares), maxlen=HISTORICO)
+        self.horas = deque((h for _, h in pares), maxlen=HISTORICO)
+        self.bandeja = None
         self.diario, self.ticks = Diario(HOJE), 0
         self.soneca_ate, self.soneca_hora = None, ''
         self.saindo, self.segurando = False, False
@@ -661,6 +719,7 @@ class Janela(Adw.ApplicationWindow):
         modo = self.config['modo'] if self.config['modo'] in MODOS else 'Normal'
         self.botoes_modo[modo].set_active(True)
         self.aplicar_limites()
+        self.ligar_bandeja(self.config['bandeja'])
         GLib.timeout_add_seconds(INTERVALO, self.atualizar)
 
     @staticmethod
@@ -763,6 +822,7 @@ class Janela(Adw.ApplicationWindow):
         contra.append('Retomar processos pausados', 'win.retomar')
         menu.append_section('Contramedidas', contra)
         geral = Gio.Menu()
+        geral.append('Mostrar na barra de tarefas', 'win.bandeja')
         geral.append('Continuar em segundo plano ao fechar', 'win.segundo_plano')
         geral.append('Iniciar com o sistema', 'win.iniciar')
         menu.append_section(None, geral)
@@ -796,6 +856,7 @@ class Janela(Adw.ApplicationWindow):
         estado('destaque', self.config['destaque'], self.tema_mudou)
         estado('segundo_plano', self.config['segundo_plano'], self.segundo_plano_mudou)
         estado('iniciar', os.path.exists(AUTOSTART), self.iniciar_mudou)
+        estado('bandeja', self.config['bandeja'], self.bandeja_mudou)
 
     def tema_mudou(self, a, valor):
         a.set_state(valor)
@@ -809,6 +870,12 @@ class Janela(Adw.ApplicationWindow):
         a.set_state(valor)
         self.config['segundo_plano'] = valor.get_boolean()
         salvar_config(self.config)
+
+    def bandeja_mudou(self, a, valor):
+        a.set_state(valor)
+        self.config['bandeja'] = valor.get_boolean()
+        salvar_config(self.config)
+        self.ligar_bandeja(self.config['bandeja'])
 
     def iniciar_mudou(self, a, valor):
         a.set_state(valor)
@@ -1102,7 +1169,7 @@ class Janela(Adw.ApplicationWindow):
         conteudo = self.margens(margin_top=0, spacing=12)
         self.lista_cartoes, self.cartoes = conteudo, {}
         grafico = self.cartao_movel('grafico', 'Último minuto', 'document-open-recent-symbolic')
-        self.grafico = Grafico(self.historico)
+        self.grafico = Grafico(self.historico, horas=self.horas)
         grafico.append(self.grafico)
 
         guarda = self.cartao_movel('guarda', 'Guarda', 'security-high-symbolic')
@@ -1189,7 +1256,7 @@ class Janela(Adw.ApplicationWindow):
         conteudo.append(topo)
 
         cartao = self.cartao(vexpand=True)
-        self.grafico_g = Grafico(self.historico, PONTOS * 5, 300, (80, 84, 86))
+        self.grafico_g = Grafico(self.historico, PONTOS * 5, 300, (80, 84, 86), self.horas)
         self.grafico_g.set_vexpand(True)
         cartao.append(self.grafico_g)
         rodape = Gtk.Box(spacing=8)
@@ -1223,7 +1290,7 @@ class Janela(Adw.ApplicationWindow):
         heroi.append(lado)
         conteudo.append(heroi)
 
-        self.grafico_j = Grafico(self.historico, PONTOS, 60, (80, LIMITE))
+        self.grafico_j = Grafico(self.historico, PONTOS, 60, (80, LIMITE), self.horas)
         conteudo.append(self.grafico_j)
 
         jogo = self.cartao('Jogo protegido', 'applications-games-symbolic')
@@ -1380,10 +1447,36 @@ class Janela(Adw.ApplicationWindow):
     def encerrar(self):
         self.retomar_tudo('app fechado')
         self.guardar()
+        self.ligar_bandeja(False)
+
+    def escrever_agora(self):
+        """Resumo do momento para o indicador da barra de tarefas."""
+        d = self.diario.dados
+        agora = {'hora': time.time(), 'cpu': self.cpu, 'gpu': self.gpu, 'nvme': self.nvme, 'ram': round(self.ram),
+                 'estado': classe(self.cpu, self.lim['pausa']), 'modo': self.modo, 'limites': self.lim,
+                 'contramedidas': self.chave.get_active(), 'soneca': self.soneca_hora if self.soneca_ate else '',
+                 'pausados': [nome for nome, _ in self.contra.pausados.values()],
+                 'hoje': {'pico': d['pico'], 'hora_pico': d['hora_pico'], 'media': self.diario.media(), 'acima80': d['acima80'],
+                          'pausas': d['pausas']}}
+        try:
+            os.makedirs(os.path.dirname(AGORA), exist_ok=True)
+            with open(AGORA + '.tmp', 'w') as f:
+                json.dump(agora, f)
+            os.replace(AGORA + '.tmp', AGORA)
+        except OSError:
+            pass
+
+    def ligar_bandeja(self, ligar):
+        if ligar and (self.bandeja is None or self.bandeja.poll() is not None):
+            if not any(f'{BANDEJA}' in p.cmd for p in self.procs.values()):
+                self.bandeja = subprocess.Popen([sys.executable, BANDEJA])
+        elif not ligar and self.bandeja and self.bandeja.poll() is None:
+            self.bandeja.terminate()
+            self.bandeja = None
 
     def guardar(self):
         try:
-            salvar_historico(self.historico)
+            salvar_historico(self.historico, horas=self.horas)
             self.diario.salvar()
         except OSError:
             traceback.print_exc()
@@ -1428,6 +1521,7 @@ class Janela(Adw.ApplicationWindow):
             self.procs = self.leitor.ler()
             if self.cpu is not None:
                 self.historico.append(self.cpu)
+                self.horas.append(time.time())
                 self.minimo = self.cpu if self.minimo is None else min(self.minimo, self.cpu)
                 self.maximo = self.cpu if self.maximo is None else max(self.maximo, self.cpu)
             self.nvme = nvme
@@ -1437,6 +1531,7 @@ class Janela(Adw.ApplicationWindow):
                 self.guardar()
             if hasattr(self, 'modo'):
                 self.contramedidas(self.cpu, livre)
+                self.escrever_agora()
                 if self.get_visible():
                     self.atualizar_telas()
         except Exception:
@@ -1583,12 +1678,20 @@ class Janela(Adw.ApplicationWindow):
 class App(Adw.Application):
     def __init__(self, **kw):
         self.oculto = kw.pop('oculto', False)
+        self.modo_inicial = kw.pop('modo', None)
         super().__init__(application_id=kw.pop('application_id', APP_ID), **kw)
 
     def do_startup(self):
         Adw.Application.do_startup(self)
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self.sair)
+        # ações do app (o indicador da barra chama pelo D-Bus)
+        for nome, tipo, funcao in (('abrir', 's', self.abrir), ('soneca', 'i', lambda j, v: j.soneca(v.get_int32())),
+                                   ('retomar', None, lambda j, _v: j.retomar_tudo('pela barra de tarefas')),
+                                   ('sair', None, lambda j, _v: j.sair())):
+            a = Gio.SimpleAction.new(nome, GLib.VariantType.new(tipo) if tipo else None)
+            a.connect('activate', lambda _a, v, f=funcao: self.janela() and f(self.janela(), v))
+            self.add_action(a)
         for _, itens in ATALHOS:
             for acao, tecla, _ in itens:
                 self.set_accels_for_action(acao, [tecla, 'F1'] if acao == 'win.atalhos' else [tecla])
@@ -1606,8 +1709,16 @@ class App(Adw.Application):
             janela.encerrar()
         Adw.Application.do_shutdown(self)
 
+    def janela(self):
+        return next((j for j in self.get_windows() if isinstance(j, Janela)), None)
+
+    def abrir(self, janela, valor):
+        janela.mostrar()
+        if valor.get_string() in MODOS:
+            janela.botoes_modo[valor.get_string()].set_active(True)
+
     def do_activate(self):
-        janela = next((j for j in self.get_windows() if isinstance(j, Janela)), None)
+        janela = self.janela()
         if janela is None:
             janela = Janela(self)
             if self.oculto:   # aberto pelo início do sistema: só as contramedidas, sem janela
@@ -1615,8 +1726,16 @@ class App(Adw.Application):
                 janela.esconder()
                 return
         janela.mostrar()
+        if self.modo_inicial in MODOS:
+            janela.botoes_modo[self.modo_inicial].set_active(True)
+            self.modo_inicial = None
 
 
 if __name__ == '__main__':
-    oculto = '--segundo-plano' in sys.argv
-    sys.exit(App(oculto=oculto).run([a for a in sys.argv if a != '--segundo-plano']))
+    argv, modo = list(sys.argv), None
+    if '--modo' in argv[:-1]:
+        i = argv.index('--modo')
+        modo = argv[i + 1]
+        del argv[i:i + 2]
+    oculto = '--segundo-plano' in argv
+    sys.exit(App(oculto=oculto, modo=modo).run([a for a in argv if a != '--segundo-plano']))
