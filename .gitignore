@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Editor e sistema
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Saídas locais (gráficos exportados, CSV, estado de teste)
+*.csv
+/tmp/
