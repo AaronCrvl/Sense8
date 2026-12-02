@@ -157,6 +157,9 @@ levelbar.fina trough { min-height: 6px; }
 .cartao.minimizado { padding-top: 10px; padding-bottom: 10px; }
 .resumo { font-size: 12px; opacity: 0.6; font-feature-settings: "tnum"; }
 .humor { font-size: 16px; }
+.humor-grande { font-size: 30px; }
+.humor-jogo { font-size: 40px; }
+.saudacao { font-weight: 700; font-size: 14px; }
 .tendencia { font-size: 12px; font-weight: 700; opacity: 0.75; }
 .clicavel:hover { background-color: alpha(currentColor, 0.03); border-radius: 12px; }
 levelbar.frio block.filled { background-color: #4fae8a; }
@@ -957,7 +960,13 @@ class Janela(Adw.ApplicationWindow):
 
         caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         cabecalho = Adw.HeaderBar()
-        cabecalho.set_title_widget(self.seletor())
+        self.titulo = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, hhomogeneous=False)
+        self.lbl_saudacao = Gtk.Label()
+        self.lbl_saudacao.add_css_class('saudacao')
+        self.titulo.add_named(self.lbl_saudacao, 'saudacao')
+        self.titulo.add_named(self.seletor(), 'seletor')
+        self.titulo.set_visible_child_name('seletor')
+        cabecalho.set_title_widget(self.titulo)
         self.btn_organizar = Gtk.ToggleButton(icon_name='view-list-bullet-symbolic',
                                               tooltip_text='Organizar cartões: mover, arrastar e minimizar')
         self.btn_organizar.connect('toggled', self.organizar)
@@ -1292,7 +1301,25 @@ class Janela(Adw.ApplicationWindow):
             self.get_application().hold()
             self.segurando = True
 
+    def saudar(self):
+        """Ao abrir a janela: 'Boa noite, Aaron 👋' no cabeçalho, depois volta o seletor de modos."""
+        nome = (GLib.get_real_name() or GLib.get_user_name()).split()[0]
+        nome = GLib.get_user_name() if nome in ('', 'Unknown') else nome
+        hora = time.localtime().tm_hour
+        periodo = 'Bom dia' if 5 <= hora < 12 else 'Boa tarde' if 12 <= hora < 18 else 'Boa noite'
+        self.lbl_saudacao.set_label(f'{periodo}, {nome.capitalize()} 👋')
+        self.titulo.set_visible_child_name('saudacao')
+        if getattr(self, 'id_saudacao', None):
+            GLib.source_remove(self.id_saudacao)
+
+        def voltar():
+            self.id_saudacao = None
+            self.titulo.set_visible_child_name('seletor')
+            return False
+        self.id_saudacao = GLib.timeout_add(3500, voltar)
+
     def mostrar(self):
+        self.saudar()
         if self.segurando:
             self.get_application().release()
             self.segurando = False
@@ -1717,7 +1744,11 @@ class Janela(Adw.ApplicationWindow):
         topo = Gtk.Box(spacing=12)
         self.lbl_cpu_g = self.rotulo('--°C', 'pequena')
         self.lbl_cpu_g.set_valign(Gtk.Align.CENTER)
+        self.lbl_cpu_g.set_wrap(False)
         topo.append(self.lbl_cpu_g)
+        self.lbl_humor_g = Gtk.Label(label='😊', valign=Gtk.Align.CENTER)
+        self.lbl_humor_g.add_css_class('humor-grande')
+        topo.append(self.lbl_humor_g)
 
         chips = Gtk.Box(spacing=6, hexpand=True, homogeneous=True)
         self.chips_g = {}
@@ -1763,7 +1794,11 @@ class Janela(Adw.ApplicationWindow):
         heroi = Gtk.Box(spacing=12)
         heroi.add_css_class('heroi')
         self.heroi_j = heroi
+        self.lbl_humor_j = Gtk.Label(label='😊', valign=Gtk.Align.CENTER)   # no jogo, o rosto vem antes de tudo
+        self.lbl_humor_j.add_css_class('humor-jogo')
+        heroi.append(self.lbl_humor_j)
         self.lbl_cpu_j = self.rotulo('--°C', 'media')
+        self.lbl_cpu_j.set_wrap(False)
         self.lbl_cpu_j.set_hexpand(True)
         heroi.append(self.lbl_cpu_j)
         lado = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER)
@@ -2340,6 +2375,10 @@ class Janela(Adw.ApplicationWindow):
         for caixa in (self.caixa_heroi, self.heroi_j):
             self.pintar(caixa, ('frio-fundo', 'morno-fundo', 'quente-fundo'), f'{estado}-fundo')
         self.mostrar_temperatura(cpu)
+        rosto, motivo = self.humor(cpu)
+        for lbl in (self.lbl_humor, self.lbl_humor_g, self.lbl_humor_j):
+            lbl.set_label(rosto)
+            lbl.set_tooltip_text(f'CPU {motivo}')
         self.btn_soneca.set_visible(bool(self.soneca_ate))
         self.lbl_soneca.set_label(f'até {self.soneca_hora}')
         gpu_txt = f'{gpu}°C' if gpu is not None else '--'
@@ -2407,9 +2446,6 @@ class Janela(Adw.ApplicationWindow):
             minimo = f'{self.minimo}°' if self.minimo is not None else '--'
             maximo = f'{self.maximo}°' if self.maximo is not None else '--'
             self.lbl_minmax.set_label(f'mín {minimo} · máx {maximo}\nlimite {self.lim["limite"]}°C')
-            rosto, motivo = self.humor(cpu)
-            self.lbl_humor.set_label(rosto)
-            self.lbl_humor.set_tooltip_text(f'CPU {motivo}')
             d_t = self.tendencia()
             self.lbl_tendencia.set_visible(d_t is not None)
             if d_t is not None:
