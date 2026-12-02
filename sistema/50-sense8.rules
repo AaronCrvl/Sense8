@@ -1,0 +1,9 @@
+// Sense8: deixa o usuário "@USUARIO@" aplicar perfis de energia sem senha, só pelo ajudante sense8-energia
+// (o instalar.sh troca o nome entre aspas pelo de quem chamou o pkexec/sudo)
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.policykit.exec" &&
+        action.lookup("program") == "/usr/local/bin/sense8-energia" &&
+        subject.user == "@USUARIO@" && subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

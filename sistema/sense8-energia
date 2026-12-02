@@ -1,0 +1,23 @@
+#!/bin/sh
+# Sense8: aplica o perfil de energia da CPU/GPU (EPP, frequência máxima, nível da GPU).
+# Só aceita valores conhecidos; chamado pelo Sense8 via pkexec (liberado sem senha só para este programa).
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+[ "$#" -eq 3 ] || { echo "uso: sense8-energia <epp> <mhz|max> <gpu>" >&2; exit 2; }
+case "$1" in default|performance|balance_performance|balance_power|power) ;; *) echo "epp inválido" >&2; exit 2 ;; esac
+case "$3" in auto|low|high) ;; *) echo "gpu inválido" >&2; exit 2 ;; esac
+hw=$(cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq)
+if [ "$2" = max ]; then
+    khz=$hw
+else
+    case "$2" in ''|*[!0-9]*) echo "mhz inválido" >&2; exit 2 ;; esac
+    khz=$(( $2 * 1000 ))
+    { [ "$khz" -ge 1200000 ] && [ "$khz" -le "$hw" ]; } || { echo "mhz fora da faixa" >&2; exit 2; }
+fi
+for c in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do
+    echo "$1" > "$c/energy_performance_preference" 2>/dev/null || true
+    echo "$khz" > "$c/scaling_max_freq"
+done
+for g in /sys/class/drm/card[0-9]/device/power_dpm_force_performance_level; do
+    [ -w "$g" ] && echo "$3" > "$g" || true
+done

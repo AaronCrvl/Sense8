@@ -223,6 +223,77 @@ def bateria():
             'ciclos': num('cycle_count'), 'cheia_wh': round(cheia / 1e6, 1), 'tomada': _ler(f'{_AC}/online') == '1' if _AC else status != 'Discharging'}
 
 
+# region Energia
+
+AJUDANTE = '/usr/local/bin/sense8-energia'   # instalado por sistema/instalar.sh (root); sem ele, energia e freio ficam parados
+# perfil: (nome, EPP, MHz máximo ou None, nível da GPU)
+PERFIS = {
+    'auto': ('Automático', None, None, None),
+    'desempenho': ('Desempenho', 'performance', None, 'auto'),
+    'equilibrado': ('Equilibrado', 'balance_performance', None, 'auto'),
+    'economia': ('Economia', 'balance_power', 3000, 'low'),
+    'maxima': ('Economia máxima', 'power', 2000, 'low'),
+}
+EPP_PT = {'performance': 'desempenho', 'balance_performance': 'equilibrado', 'balance_power': 'economia',
+          'power': 'economia máxima', 'default': 'padrão'}
+FREIO_MHZ = [None, 3000, 2200, 1600]   # degraus do freio de CPU, antes de pausar qualquer processo
+BATERIA_BAIXA = 20                     # % : no Automático, abaixo disso vai para Economia máxima
+
+
+def cpu_agora():
+    """(EPP, MHz máximo em vigor, MHz máximo do hardware), lidos do /sys sem root."""
+    base = '/sys/devices/system/cpu/cpu0/cpufreq'
+    return (_ler(f'{base}/energy_performance_preference', ''), int(_ler(f'{base}/scaling_max_freq', '0') or 0) // 1000,
+            int(_ler(f'{base}/cpuinfo_max_freq', '0') or 0) // 1000)
+
+
+def gpu_agora():
+    for card in sorted(os.listdir('/sys/class/drm')) if os.path.isdir('/sys/class/drm') else []:
+        nivel = _ler(f'/sys/class/drm/{card}/device/power_dpm_force_performance_level')
+        if nivel:
+            return nivel
+    return 'auto'
+
+
+def ghz(mhz):
+    return f'{mhz / 1000:.1f} GHz'.replace('.', ',')
+
+
+class Freio:
+    """Limita a frequência da CPU em degraus: sobe um a cada 10 s de calor, desce um a cada 20 s de alívio.
+    Só quando já está no último degrau e o calor continua é que as contramedidas pausam processos."""
+
+    def __init__(self, segundos=SEGUNDOS):
+        self.nivel = 0
+        self.ajustar(PAUSA, RETOMA)
+        self.quente = Sustentado(lambda t: t >= self.sobe, segundos)
+        self.frio = Sustentado(lambda t: t <= self.desce, segundos * 2)
+
+    def ajustar(self, pausa, retoma):
+        self.sobe, self.desce = pausa - 4, retoma + 4
+
+    def passo(self, temp, agora):
+        if self.quente.alimentar(temp, agora) and self.nivel < len(FREIO_MHZ) - 1:
+            self.nivel += 1
+            self.quente.zerar()
+            return 'subiu'
+        if self.frio.alimentar(temp, agora) and self.nivel > 0:
+            self.nivel -= 1
+            self.frio.zerar()
+            return 'desceu'
+        return None
+
+    def no_maximo(self):
+        return self.nivel == len(FREIO_MHZ) - 1
+
+    def soltar(self):
+        self.nivel = 0
+        self.quente.zerar()
+        self.frio.zerar()
+
+# endregion
+
+
 # faixas de consumo na bateria: (até W, nível, o que costuma ser, estilo da pílula)
 FAIXAS_W = [
     (6, 'Ótimo', 'tela ligada, quase nada aberto', 'ok'),
@@ -670,12 +741,12 @@ class Contramedidas:
                 del self.pausados[pid]
                 self.salvar()
 
-    def passo(self, temp, procs, agora, protegido=None, eu=None):
+    def passo(self, temp, procs, agora, protegido=None, eu=None, pausar_ok=True):
         """Um ciclo: devolve [('pausou'|'retomou', pid, nome)]."""
         self.limpar(procs)
         quente, frio = self.quente.alimentar(temp, agora), self.frio.alimentar(temp, agora)
         eventos = []
-        if quente and len(self.pausados) < self.maximo:
+        if quente and pausar_ok and len(self.pausados) < self.maximo:
             alvo = escolher_alvo(procs, protegido, eu)
             if alvo and self.pausar(alvo):
                 eventos.append(('pausou', alvo.pid, alvo.nome))
@@ -710,7 +781,8 @@ def ler_config():
     padrao = {'modo': 'Normal', 'janela_grafico': 5, 'contramedidas': False, 'contramedidas_jogo': True,
               'ordem': list(CARTOES), 'minimizados': [], 'limites': {}, 'tema': 'sistema', 'destaque': 'pessego',
               'segundo_plano': True, 'avisou_segundo_plano': False, 'bandeja': True,
-              'animacoes': 'completas', 'transicao': 'deslizar', 'periodo_logs': 'Desde que ligou'}
+              'animacoes': 'completas', 'transicao': 'deslizar', 'periodo_logs': 'Desde que ligou',
+              'energia': False, 'perfil': 'auto'}
     try:
         with open(CONFIG) as f:
             padrao.update(json.load(f))
@@ -852,6 +924,11 @@ class Janela(Adw.ApplicationWindow):
         self.horas = deque((h for _, h in pares), maxlen=HISTORICO)
         self.bandeja = None
         self.tlp = configuracao_tlp()
+        self.freio = Freio()
+        self.energia_ok = os.access(AJUDANTE, os.X_OK)
+        epp, maximo, hw = cpu_agora()
+        self.base_cpu = (epp or 'default', None if maximo >= hw else maximo, gpu_agora())   # como o TLP deixou
+        self.energia_aplicada, self.tomada_antes, self.ultimo_tick = None, None, time.monotonic()
         self.mostrado = None          # número que está na tela (para a contagem animada)
         self.animando = 0
         self.diario, self.ticks = Diario(HOJE), 0
@@ -1161,6 +1238,8 @@ class Janela(Adw.ApplicationWindow):
             self.soneca_ate = None
         else:
             self.retomar_tudo('soneca das contramedidas')
+            self.freio.soltar()
+            self.aplicar_energia()
             self.contra.quente.zerar()
             self.soneca_ate = time.monotonic() + minutos * 60
             self.soneca_hora = time.strftime('%H:%M', time.localtime(time.time() + minutos * 60))
@@ -1265,6 +1344,7 @@ class Janela(Adw.ApplicationWindow):
         self.config['limites'] = lim
         salvar_config(self.config)
         self.contra.ajustar(lim['pausa'], lim['retoma'])
+        self.freio.ajustar(lim['pausa'], lim['retoma'])
         self.mem_baixa.condicao = lambda livre: livre < lim['memoria']
         self.grafico.linhas = (lim['limite'],)
         self.grafico_g.linhas = (80, lim['pausa'], lim['limite'])
@@ -1753,7 +1833,11 @@ class Janela(Adw.ApplicationWindow):
         situacao = {'Discharging': 'na bateria', 'Charging': 'carregando', 'Full': 'carregada',
                     'Not charging': 'na tomada, sem carregar'}.get(b['status'], b['status'].lower())
         self.lbl_bat.set_label(f'{situacao} · {b["ciclos"]} ciclos de carga')
-        self.lbl_tlp.set_label(resumo_tlp(self.tlp, b['tomada']))
+        epp, maximo, hw = cpu_agora()
+        sem_limite = not b['tomada'] and epp == 'performance' and maximo >= hw
+        self.lbl_tlp.set_label(f'CPU agora: {EPP_PT.get(epp, epp)}, {"sem limite" if maximo >= hw else "até " + ghz(maximo)}'
+                               + (' · na bateria sem limite: o TLP não consegue limitar este processador, '
+                                  'use o Modo de energia' if sem_limite else ''))
 
     def rodape(self):
         conteudo = self.cartao(margin_top=4, margin_bottom=12, margin_start=14, margin_end=14)
@@ -1768,6 +1852,23 @@ class Janela(Adw.ApplicationWindow):
         self.chave.connect('notify::active', self.chave_mudou)
         linha.append(self.chave)
         conteudo.append(linha)
+        energia = Gtk.Box(spacing=10)
+        energia.append(Gtk.Image.new_from_icon_name('power-profile-balanced-symbolic'))
+        textos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
+        textos.append(Gtk.Label(label='Modo de energia', xalign=0))
+        self.lbl_energia = self.rotulo('', 'suave')
+        textos.append(self.lbl_energia)
+        energia.append(textos)
+        self.seletor_perfil = Gtk.DropDown.new_from_strings([p[0] for p in PERFIS.values()])
+        self.seletor_perfil.set_valign(Gtk.Align.CENTER)
+        self.seletor_perfil.set_selected(list(PERFIS).index(self.config['perfil']) if self.config['perfil'] in PERFIS else 0)
+        self.seletor_perfil.connect('notify::selected', self.perfil_escolhido)
+        energia.append(self.seletor_perfil)
+        self.chave_energia = Gtk.Switch(valign=Gtk.Align.CENTER, active=self.config['energia'] and self.energia_ok,
+                                        sensitive=self.energia_ok)
+        self.chave_energia.connect('notify::active', self.energia_mudou)
+        energia.append(self.chave_energia)
+        conteudo.append(energia)
         self.lista_pausados = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, visible=False)
         conteudo.append(self.lista_pausados)
         return conteudo
@@ -1817,6 +1918,8 @@ class Janela(Adw.ApplicationWindow):
             self.retomar_tudo('contramedidas desligadas')
             self.mem_baixa.zerar()
             self.contra.quente.zerar()
+            self.freio.soltar()
+            self.aplicar_energia()
 
     def janela_escolhida(self, botao, minutos):
         if botao.get_active():
@@ -1895,6 +1998,9 @@ class Janela(Adw.ApplicationWindow):
 
     def encerrar(self):
         self.retomar_tudo('app fechado')
+        if self.freio.nivel:   # nunca deixa a CPU freada depois de fechar
+            self.freio.soltar()
+            self.aplicar_energia()
         self.guardar()
         self.ligar_bandeja(False)
 
@@ -1905,6 +2011,8 @@ class Janela(Adw.ApplicationWindow):
                  'estado': classe(self.cpu, self.lim['pausa']), 'modo': self.modo, 'limites': self.lim,
                  'contramedidas': self.chave.get_active(), 'soneca': self.soneca_hora if self.soneca_ate else '',
                  'pausados': [nome for nome, _ in self.contra.pausados.values()], 'bateria': bateria(),
+                 'energia': {'texto': self.texto_energia(), 'ligada': self.config['energia'], 'perfil': self.config['perfil'],
+                             'freio': self.freio.nivel, 'ok': self.energia_ok},
                  'hoje': {'pico': d['pico'], 'hora_pico': d['hora_pico'], 'media': self.diario.media(), 'acima80': d['acima80'],
                           'pausas': d['pausas']}}
         try:
@@ -1922,6 +2030,94 @@ class Janela(Adw.ApplicationWindow):
         elif not ligar and self.bandeja and self.bandeja.poll() is None:
             self.bandeja.terminate()
             self.bandeja = None
+
+    # region Energia
+
+    def perfil_efetivo(self):
+        perfil = self.config['perfil']
+        if perfil != 'auto':
+            return perfil
+        b = bateria()
+        if not b or b['tomada']:
+            return 'equilibrado'
+        return 'maxima' if b['carga'] <= BATERIA_BAIXA else 'economia'
+
+    def alvo_energia(self):
+        """(EPP, MHz ou None, GPU) que deveria estar valendo agora; None = deixar como o TLP deixou."""
+        freio = FREIO_MHZ[self.freio.nivel]
+        if self.config['energia']:
+            _, epp, mhz, gpu = PERFIS[self.perfil_efetivo()]
+        elif freio:
+            epp, mhz, gpu = self.base_cpu
+        else:
+            return None
+        if freio:
+            mhz = min(mhz or freio, freio)
+        return epp, mhz, gpu
+
+    def aplicar_energia(self, forcar=False):
+        if not self.energia_ok:
+            return
+        alvo = self.alvo_energia()
+        if alvo is None:
+            if self.energia_aplicada is None:
+                return
+            alvo = self.base_cpu   # desligou: devolve como estava
+        if alvo == self.energia_aplicada and not forcar:
+            return
+        epp, mhz, gpu = alvo
+        try:
+            Gio.Subprocess.new(['pkexec', AJUDANTE, epp, str(mhz) if mhz else 'max', gpu],
+                               Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
+        except GLib.Error:
+            traceback.print_exc()
+            return
+        self.energia_aplicada = None if alvo == self.base_cpu and not self.config['energia'] else alvo
+
+    def perfil_escolhido(self, *_):
+        self.config['perfil'] = list(PERFIS)[self.seletor_perfil.get_selected()]
+        salvar_config(self.config)
+        self.aplicar_energia()
+        self.atualizar_telas()
+
+    def energia_mudou(self, *_):
+        self.config['energia'] = self.chave_energia.get_active()
+        salvar_config(self.config)
+        self.aplicar_energia()
+        self.atualizar_telas()
+
+    def definir_energia(self, chave):
+        """Usado pela barra de tarefas: 'desligado' ou uma chave de PERFIS."""
+        if chave == 'desligado':
+            self.chave_energia.set_active(False)
+        elif chave in PERFIS:
+            self.seletor_perfil.set_selected(list(PERFIS).index(chave))
+            self.chave_energia.set_active(True)
+
+    def vigiar_energia(self, b):
+        """O TLP reaplica o que é dele ao trocar de tomada/bateria e ao voltar da suspensão: reaplica o nosso logo depois."""
+        agora = time.monotonic()
+        voltou = agora - self.ultimo_tick > 15
+        self.ultimo_tick = agora
+        tomada = b['tomada'] if b else None
+        if (tomada != self.tomada_antes and self.tomada_antes is not None) or voltou:
+            GLib.timeout_add_seconds(5, lambda: self.aplicar_energia(forcar=True) and False)
+        self.tomada_antes = tomada
+        if self.config['energia'] and self.config['perfil'] == 'auto':
+            self.aplicar_energia()   # só chama o ajudante se o alvo mudou (ex.: bateria passou de 20%)
+
+    def texto_energia(self):
+        epp, maximo, hw = cpu_agora()
+        limite = 'sem limite' if maximo >= hw else f'até {ghz(maximo)}'
+        if not self.energia_ok:
+            return f'{EPP_PT.get(epp, epp)}, {limite} · instale o ajudante para controlar'
+        if not self.config['energia']:
+            return f'só o TLP: {EPP_PT.get(epp, epp)}, {limite}'
+        perfil = self.perfil_efetivo()
+        nome = PERFIS[perfil][0] + (' (automático)' if self.config['perfil'] == 'auto' else '')
+        return f'{nome}: {limite}'
+
+    # endregion
 
     def precisa_procs(self, livre):
         """Varrer o /proc é a parte mais cara do ciclo: só varre quando alguém vai usar o resultado."""
@@ -1960,7 +2156,14 @@ class Janela(Adw.ApplicationWindow):
         if self.protegido in self.procs:
             self.tentativas = 0
         self.tentativas -= 1
-        for acao, pid, nome in self.contra.passo(cpu, self.procs, time.monotonic(), self.protegido):
+        if self.energia_ok:
+            mudou = self.freio.passo(cpu, time.monotonic())
+            if mudou:
+                mhz = FREIO_MHZ[self.freio.nivel]
+                registrar(f'freio {mudou} para {ghz(mhz) if mhz else "sem limite"} a {cpu}°C')
+                self.aplicar_energia()
+        pausar_ok = not self.energia_ok or self.freio.no_maximo()
+        for acao, pid, nome in self.contra.passo(cpu, self.procs, time.monotonic(), self.protegido, pausar_ok=pausar_ok):
             registrar(f'{acao} {nome} (pid {pid}) a {cpu}°C')
             if acao == 'pausou':
                 self.diario.pausou()
@@ -1996,6 +2199,8 @@ class Janela(Adw.ApplicationWindow):
                 self.maximo = self.cpu if self.maximo is None else max(self.maximo, self.cpu)
             self.nvme = nvme
             self.diario.amostra(self.cpu, self.lim['pausa'])
+            if self.energia_ok and (self.config['energia'] or self.freio.nivel):
+                self.vigiar_energia(bateria())
             self.ticks += 1
             if self.ticks % 20 == 0:   # a cada minuto
                 self.guardar()
@@ -2036,13 +2241,23 @@ class Janela(Adw.ApplicationWindow):
         # contramedidas
         ligada = self.chave.get_active()
         n = len(self.contra.pausados)
+        freio = FREIO_MHZ[self.freio.nivel]
         if ligada and self.soneca_ate:
             self.lbl_contra.set_label(f'em soneca até {self.soneca_hora}')
+        elif ligada and freio:
+            self.lbl_contra.set_label(f'freio {self.freio.nivel}/{len(FREIO_MHZ) - 1}: CPU até {ghz(freio)} · '
+                                      f'protege {self.nome_protegido()}')
         elif ligada:
-            self.lbl_contra.set_label(f'pausa ≥{self.lim["pausa"]}°C · retoma ≤{self.lim["retoma"]}°C · '
+            primeiro = f'freia ≥{self.lim["pausa"] - 4}°C, ' if self.energia_ok else ''
+            self.lbl_contra.set_label(f'{primeiro}pausa ≥{self.lim["pausa"]}°C · retoma ≤{self.lim["retoma"]}°C · '
                                       f'protege {self.nome_protegido()}')
         else:
             self.lbl_contra.set_label('desligadas')
+        self.lbl_energia.set_label(self.texto_energia())
+        self.seletor_perfil.set_sensitive(self.energia_ok)
+        self.lbl_energia.set_tooltip_text(None if self.energia_ok else
+                                          'O controle de energia precisa de root. Revise e instale com: '
+                                          f'pkexec sh {os.path.dirname(os.path.abspath(__file__))}/sistema/instalar.sh')
         self.lbl_contra.set_tooltip_text(f'Pausa o processo mais pesado se a CPU ficar ≥{self.lim["pausa"]}°C por {SEGUNDOS}s '
                                          f'(até {MAX_PAUSADOS}) e retoma quando ficar ≤{self.lim["retoma"]}°C por {SEGUNDOS}s. '
                                          f'Avisa se a memória livre ficar abaixo de {self.lim["memoria"]}%.')
@@ -2161,7 +2376,8 @@ class App(Adw.Application):
         # ações do app (o indicador da barra chama pelo D-Bus)
         for nome, tipo, funcao in (('abrir', 's', self.abrir), ('soneca', 'i', lambda j, v: j.soneca(v.get_int32())),
                                    ('retomar', None, lambda j, _v: j.retomar_tudo('pela barra de tarefas')),
-                                   ('sair', None, lambda j, _v: j.sair())):
+                                   ('sair', None, lambda j, _v: j.sair()),
+                                   ('energia', 's', lambda j, v: j.definir_energia(v.get_string()))):
             a = Gio.SimpleAction.new(nome, GLib.VariantType.new(tipo) if tipo else None)
             a.connect('activate', lambda _a, v, f=funcao: self.janela() and f(self.janela(), v))
             self.add_action(a)
