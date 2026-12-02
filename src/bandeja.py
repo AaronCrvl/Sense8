@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Indicador do Monitor de Temperatura na barra de tarefas: mostra o principal, deixa escolher o que aparece
+"""Indicador do Sense8 na barra de tarefas: mostra o principal, deixa escolher o que aparece
 e abre a janela completa quando precisar. Lê o resumo que o Monitor escreve a cada 3s (agora.json)."""
 import json
 import os
@@ -15,13 +15,16 @@ from gi.repository import AyatanaAppIndicator3 as Indicador, Gio, GLib, Gtk  # n
 APP_ID = 'io.github.aaroncrvl.MonitorTemperatura'
 CAMINHO = '/io/github/aaroncrvl/MonitorTemperatura'
 ICONE = 'io.github.aaroncrvl.MonitorTemperatura-symbolic'
+ICONE_SONECA = 'io.github.aaroncrvl.Sense8-soneca-symbolic'
 AGORA = os.path.expanduser('~/.local/state/monitor-temperatura/agora.json')
 CONFIG = os.path.expanduser('~/.config/monitor-temperatura/bandeja.json')
 MONITOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'monitor.py')
 INTERVALO = 3
 EXIBICOES = {'cpu': 'Só a CPU', 'cpu_gpu': 'CPU e GPU', 'cpu_ram': 'CPU e RAM', 'tudo': 'CPU, GPU e RAM',
              'icone': 'Só o ícone'}
-MODOS = ['Normal', 'Gráfico', 'Jogo']
+MODOS = ['Normal', 'Gráfico', 'Jogo', 'Logs']
+ENERGIA = {'desligado': 'Só o TLP', 'auto': 'Automático', 'desempenho': 'Desempenho', 'equilibrado': 'Equilibrado',
+           'economia': 'Economia', 'maxima': 'Economia máxima'}
 ESTADOS = {'frio': 'tranquila', 'morno': 'aquecendo', 'quente': 'quente'}
 
 
@@ -50,15 +53,25 @@ def rotulo_barra(a, exibir):
             'tudo': f'{cpu} · {gpu} · {ram}'}.get(exibir, cpu)
 
 
+def texto_bateria(b):
+    if not b:
+        return ''
+    restante = f' · {b["restante"] // 3600}h{b["restante"] % 3600 // 60:02d} restantes' if b.get('restante') else ''
+    lugar = 'na tomada' if b.get('tomada') else f'{b["watts"]:.1f} W'.replace('.', ',')
+    return f'Bateria  {b["carga"]}% · {lugar}{restante}'
+
+
 def linhas_menu(a):
     """Os dados mais relevantes, um por linha do menu."""
     if not a:
-        return {'cpu': 'Monitor fechado', 'gpu': '', 'ram': '', 'hoje': '', 'contra': ''}
+        return {'cpu': 'Sense8 fechado', 'gpu': '', 'ram': '', 'bateria': '', 'energia': '', 'hoje': '', 'contra': ''}
     h = a.get('hoje', {})
     if not a.get('contramedidas'):
         contra = 'Contramedidas desligadas'
+    elif a.get('energia', {}).get('freio'):
+        contra = f'Freio de CPU no degrau {a["energia"]["freio"]}'
     elif a.get('soneca'):
-        contra = f'Contramedidas em soneca até {a["soneca"]}'
+        contra = f'💤 Soneca até {a["soneca"]}'
     elif a.get('pausados'):
         contra = f'Pausados: {", ".join(a["pausados"])}'
     else:
@@ -67,6 +80,8 @@ def linhas_menu(a):
         'cpu': f'CPU  {graus(a.get("cpu"), "°C")}  ·  {ESTADOS.get(a.get("estado"), "")}',
         'gpu': f'GPU  {graus(a.get("gpu"), "°C")}    NVMe  {graus(a.get("nvme"), "°C")}',
         'ram': f'RAM  {a.get("ram", "--")}%',
+        'bateria': texto_bateria(a.get('bateria')),
+        'energia': f'Energia  {a["energia"]["texto"]}' if a.get('energia') else '',
         'hoje': f'Hoje: pico {graus(h.get("pico"))} às {h.get("hora_pico") or "--"} · média {graus(h.get("media"))} · '
                 f'≥80°C por {duracao(h.get("acima80", 0))}',
         'contra': contra,
@@ -81,19 +96,21 @@ class Bandeja:
         self.grupo = Gio.DBusActionGroup.get(self.conexao, APP_ID, CAMINHO)
 
         self.ind = Indicador.Indicator.new(f'{APP_ID}.Bandeja', ICONE, Indicador.IndicatorCategory.HARDWARE)
-        self.ind.set_title('Monitor de Temperatura')
+        self.ind.set_title('Sense8')
+        self.em_soneca = False
+        self.mexendo = False
         self.ind.set_status(Indicador.IndicatorStatus.ACTIVE)
 
         menu = Gtk.Menu()
         self.itens = {}
-        for chave in ('cpu', 'gpu', 'ram', 'hoje', 'contra'):
+        for chave in ('cpu', 'gpu', 'ram', 'bateria', 'energia', 'hoje', 'contra'):
             item = Gtk.MenuItem(label='')
             item.set_sensitive(False)
             menu.append(item)
             self.itens[chave] = item
         menu.append(Gtk.SeparatorMenuItem())
 
-        abrir = Gtk.MenuItem(label='Abrir o Monitor')
+        abrir = Gtk.MenuItem(label='Abrir o Sense8')
         abrir.connect('activate', lambda *_: self.abrir(''))
         menu.append(abrir)
         modos = Gtk.Menu()
@@ -115,11 +132,23 @@ class Bandeja:
         item = Gtk.MenuItem(label='Mostrar na barra')
         item.set_submenu(exibir)
         menu.append(item)
+        energia, grupo = Gtk.Menu(), None
+        self.itens_energia = {}
+        for chave, nome in ENERGIA.items():
+            item = Gtk.RadioMenuItem.new_with_label_from_widget(grupo, nome)
+            grupo = grupo or item
+            item.connect('toggled', lambda i, c=chave: i.get_active() and not self.mexendo
+                         and self.acao('energia', GLib.Variant('s', c)))
+            energia.append(item)
+            self.itens_energia[chave] = item
+        self.item_energia = Gtk.MenuItem(label='Modo de energia')
+        self.item_energia.set_submenu(energia)
+        menu.append(self.item_energia)
         menu.append(Gtk.SeparatorMenuItem())
 
         for texto, acao, valor in (('Soneca de 30 min', 'soneca', GLib.Variant('i', 30)),
                                    ('Retomar processos pausados', 'retomar', None),
-                                   ('Sair do Monitor', 'sair', None)):
+                                   ('Sair do Sense8', 'sair', None)):
             item = Gtk.MenuItem(label=texto)
             item.connect('activate', lambda _i, a=acao, v=valor: self.acao(a, v))
             menu.append(item)
@@ -164,7 +193,18 @@ class Bandeja:
         if not a or time.time() - a.get('hora', 0) > 15:
             a = {}
         texto = rotulo_barra(a, self.config['exibir'])
+        soneca = bool(a.get('soneca'))
+        if soneca != self.em_soneca:   # ícone de zzz enquanto as contramedidas estão em soneca
+            self.em_soneca = soneca
+            self.ind.set_icon_full(ICONE_SONECA if soneca else ICONE, 'Em soneca' if soneca else 'Sense8')
         self.ind.set_label(texto, '00° · 00° · 00%')
+        e = a.get('energia') or {}
+        self.item_energia.set_sensitive(bool(e.get('ok')))
+        atual = (e.get('perfil') if e.get('ligada') else 'desligado') if e else None
+        if atual in self.itens_energia and not self.itens_energia[atual].get_active():
+            self.mexendo = True
+            self.itens_energia[atual].set_active(True)
+            self.mexendo = False
         for chave, linha in linhas_menu(a).items():
             self.itens[chave].set_label(linha)
             self.itens[chave].set_visible(bool(linha))
