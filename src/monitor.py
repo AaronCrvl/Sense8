@@ -16,6 +16,7 @@ from collections import defaultdict, deque, namedtuple
 # o renderizador cairo gasta ~1/3 da CPU do GL e ~20 MiB a menos numa janela pequena como esta (medido)
 os.environ.setdefault('GSK_RENDERER', 'cairo')
 
+import cairo  # noqa: E402
 import gi  # noqa: E402
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
@@ -51,6 +52,10 @@ DESTAQUES = {'pessego': ('Pêssego', '#e38c59'), 'salvia': ('Sálvia', '#4fae8a'
 ATALHOS = [
     ('Modos', [("win.modo('Normal')", '<Ctrl>1', 'Modo Normal'), ("win.modo('Gráfico')", '<Ctrl>2', 'Modo Gráfico'),
                ("win.modo('Jogo')", '<Ctrl>3', 'Modo Jogo'), ("win.modo('Logs')", '<Ctrl>4', 'Logs do sistema')]),
+    ('Gráfico e Jogo', [('win.congelar', '<Ctrl>p', 'Congelar / soltar o gráfico'),
+                        ('win.salvar_grafico', '<Ctrl>s', 'Salvar o gráfico como imagem'),
+                        ('win.mini', '<Ctrl>m', 'Modo mini, sempre no topo (Jogo)'),
+                        ('win.nova_sessao', '<Ctrl>n', 'Nova sessão de jogo')]),
     ('Cartões e limites', [('win.organizar', '<Ctrl>o', 'Organizar cartões'), ('win.limites', '<Ctrl>comma', 'Ajustar limites'),
                            ('win.expandir', '<Ctrl>e', 'Abrir / recolher todos os cartões')]),
     ('Contramedidas', [('win.soneca(30)', '<Ctrl><Shift>s', 'Soneca de 30 min'),
@@ -59,7 +64,13 @@ ATALHOS = [
                 ('win.sair', '<Ctrl>q', 'Sair de vez')]),
 ]
 JANELAS = {1: '1 min', 5: '5 min', 15: '15 min'}
-TAMANHOS = {'Normal': (420, 760), 'Gráfico': (760, 560), 'Jogo': (320, 480), 'Logs': (560, 680)}
+TAMANHOS = {'Normal': (420, 760), 'Gráfico': (820, 600), 'Jogo': (400, 700), 'Logs': (560, 680)}
+ESTADO_DISTRACOES = os.path.expanduser('~/.local/state/monitor-temperatura/distracoes.json')
+SOM_CALOR = '/usr/share/sounds/freedesktop/stereo/dialog-warning.oga'
+COR_FRIO, COR_QUENTE, COR_GPU = (0.31, 0.68, 0.54), (0.86, 0.36, 0.31), (0.47, 0.62, 0.95)
+# cor das marcas de evento no gráfico, pela palavra que aparece na linha do log
+MARCAS = (('freio', (0.96, 0.6, 0.2)), ('PAUSADO', COR_QUENTE), ('pausou', COR_QUENTE),
+          ('RETOMADO', COR_FRIO), ('retomou', COR_FRIO), ('ALERTA', (0.93, 0.75, 0.2)))
 ANIMACOES = {'completas': ('Completas', 350), 'suaves': ('Suaves', 180), 'nenhuma': ('Desligadas', 0)}
 TRANSICOES = {'deslizar': ('Deslizar', Gtk.StackTransitionType.SLIDE_LEFT_RIGHT),
               'esmaecer': ('Esmaecer', Gtk.StackTransitionType.CROSSFADE),
@@ -157,6 +168,9 @@ levelbar.fina trough { min-height: 6px; }
 .cartao.minimizado { padding-top: 10px; padding-bottom: 10px; }
 .resumo { font-size: 12px; opacity: 0.6; font-feature-settings: "tnum"; }
 .humor { font-size: 16px; }
+.legenda-cpu { color: #e38c59; font-weight: 700; font-size: 12px; margin: 0 6px; }
+.legenda-gpu { color: #789ef2; font-weight: 700; font-size: 12px; }
+.legenda-gpu:not(:checked) { opacity: 0.45; }
 .humor-grande { font-size: 30px; }
 .humor-jogo { font-size: 40px; }
 .saudacao { font-weight: 700; font-size: 14px; }
@@ -376,6 +390,38 @@ def registrar(texto):
 
 def duracao(s):
     return f'{s // 60}min {s % 60:02d}s' if s >= 60 else f'{s}s'
+
+
+def em_pouco(seg):
+    return f'{round(seg / 60)} min' if seg >= 90 else f'{int(seg)} s'
+
+
+_marcas_cache = [None, []]
+
+
+def marcas_do_log(desde):
+    """[(hora, cor)] dos eventos do guarda.log depois de 'desde'. Lê só o fim do arquivo e guarda até ele mudar."""
+    try:
+        st = os.stat(LOG)
+    except OSError:
+        return []
+    if _marcas_cache[0] != (st.st_mtime, st.st_size):
+        hoje = time.strftime('%Y-%m-%d')
+        lidas = []
+        with open(LOG, 'rb') as f:
+            f.seek(max(0, st.st_size - 8000))
+            for linha in f.read().decode(errors='replace').splitlines():
+                cor = next((c for chave, c in MARCAS if chave in linha), None)
+                try:
+                    quando = time.mktime(time.strptime(f'{hoje} {linha[:8]}', '%Y-%m-%d %H:%M:%S'))
+                except ValueError:
+                    continue
+                if quando > time.time() + 60:   # hora de ontem
+                    quando -= 86400
+                if cor:
+                    lidas.append((quando, cor))
+        _marcas_cache[:] = [(st.st_mtime, st.st_size), lidas]
+    return [m for m in _marcas_cache[1] if m[0] >= desde]
 
 
 _provedor = None
@@ -791,7 +837,8 @@ def ler_config():
               'ordem': list(CARTOES), 'minimizados': list(CARTOES), 'limites': {}, 'tema': 'sistema', 'destaque': 'pessego',
               'segundo_plano': True, 'avisou_segundo_plano': False, 'bandeja': True,
               'animacoes': 'completas', 'transicao': 'deslizar', 'periodo_logs': 'Desde que ligou',
-              'energia': False, 'perfil': 'auto', 'detalhes_heroi': False}
+              'energia': False, 'perfil': 'auto', 'detalhes_heroi': False,
+              'grafico_gpu': True, 'grafico_eventos': True, 'turbo_jogo': False, 'som_jogo': True, 'tamanhos': {}}
     try:
         with open(CONFIG) as f:
             padrao.update(json.load(f))
@@ -816,10 +863,13 @@ def salvar_config(config):
 
 class Grafico(Gtk.DrawingArea):
     cor = (0.89, 0.55, 0.35)
+    faixas = (RETOMA, PAUSA)   # a linha muda de cor: fresca até 'retoma', destaque no meio, vermelha passando de 'pausa'
 
-    def __init__(self, historico, pontos=PONTOS, altura=90, linhas=(LIMITE,), horas=None):
+    def __init__(self, historico, pontos=PONTOS, altura=90, linhas=(LIMITE,), horas=None, extra=None):
         super().__init__()
         self.historico, self.pontos, self.linhas, self.horas = historico, pontos, linhas, horas
+        self.extra, self.mostrar_extra = extra, False   # segunda linha (GPU), alinhada pela direita
+        self.marcas, self.foto = [], None              # eventos [(hora, cor)] e o retrato quando congelado
         self.mouse = None
         self.set_content_height(altura)
         self.set_draw_func(self.desenhar)
@@ -864,31 +914,92 @@ class Grafico(Gtk.DrawingArea):
                 y_anterior = y(v)
         cr.set_dash([])
 
-        pontos = list(self.historico)[-self.pontos:]
+        if self.foto:
+            pontos, horas, extra = self.foto
+        else:
+            pontos, horas, extra = self.dados()
         if len(pontos) < 2:
             return
         passo = largura / (self.pontos - 1)
         x0 = largura - passo * (len(pontos) - 1)
-        cr.set_line_width(2.5 if self.pontos <= PONTOS else 1.8)
+        x_fim = x0 + (len(pontos) - 1) * passo
+
+        # marcas dos eventos (freio, pausas, alertas): traço vertical discreto e um ponto em cima
+        t_fim = horas[-1] if horas else time.time()
+        for quando, cor in self.marcas:
+            mx = x_fim - (t_fim - quando) / INTERVALO * passo
+            if 0 <= mx <= largura:
+                cr.set_source_rgba(*cor, 0.28)
+                cr.set_line_width(1.5)
+                cr.move_to(mx, 10); cr.line_to(mx, altura); cr.stroke()
+                cr.set_source_rgba(*cor, 0.95)
+                cr.arc(mx, 7, 3.5, 0, 2 * math.pi); cr.fill()
+
         cr.set_line_join(1)   # cairo.LINE_JOIN_ROUND
         cr.set_line_cap(1)    # cairo.LINE_CAP_ROUND
-        cr.set_source_rgba(*self.cor, 1)
+        if self.mostrar_extra and len(extra) >= 2:
+            gx0 = largura - passo * (len(extra) - 1)
+            cr.set_line_width(1.6)
+            cr.set_source_rgba(*COR_GPU, 0.85)
+            for i, v in enumerate(extra):
+                (cr.move_to if i == 0 else cr.line_to)(gx0 + i * passo, y(v))
+            cr.stroke()
+
+        def degrade(alfa):
+            def parada(t):
+                return max(0, min(1, (t - 30) / 65))
+            retoma, pausa = self.faixas
+            g = cairo.LinearGradient(0, altura, 0, 0)
+            for off, c in ((0, COR_FRIO), (parada(retoma), COR_FRIO), (parada(retoma + 3), self.cor),
+                           (parada(pausa - 2), self.cor), (parada(pausa), COR_QUENTE), (1, COR_QUENTE)):
+                g.add_color_stop_rgba(off, *c, alfa)
+            return g
+
+        cr.set_line_width(2.5 if self.pontos <= PONTOS else 1.8)
+        cr.set_source(degrade(1))
         for i, v in enumerate(pontos):
             (cr.move_to if i == 0 else cr.line_to)(x0 + i * passo, y(v))
         cr.stroke_preserve()
-        cr.line_to(x0 + (len(pontos) - 1) * passo, altura)
+        cr.line_to(x_fim, altura)
         cr.line_to(x0, altura)
         cr.close_path()
-        cr.set_source_rgba(*self.cor, 0.16)
+        cr.set_source(degrade(0.16))
         cr.fill()
         if self.mouse is not None:
-            self.desenhar_dica(cr, largura, pontos, x0, passo, y)
+            self.desenhar_dica(cr, largura, altura, pontos, x0, passo, y, horas, extra)
 
-    def desenhar_dica(self, cr, largura, pontos, x0, passo, y):
+    def dados(self):
+        pontos = list(self.historico)[-self.pontos:]
+        horas = list(self.horas)[-len(pontos):] if self.horas else []
+        extra = list(self.extra)[-self.pontos:] if self.extra is not None else []
+        return pontos, horas, extra
+
+    def congelar(self, sim):
+        self.foto = self.dados() if sim else None
+        self.queue_draw()
+
+    def salvar(self, caminho, titulo, largura=1400, altura=560, escuro=True):
+        """Desenha o gráfico numa imagem PNG com um título em cima."""
+        sup = cairo.ImageSurface(cairo.FORMAT_ARGB32, largura, altura + 56)
+        cr = cairo.Context(sup)
+        fundo, texto = ((0.14, 0.13, 0.12), (1, 1, 1)) if escuro else ((0.98, 0.97, 0.96), (0.1, 0.1, 0.1))
+        cr.set_source_rgb(*fundo)
+        cr.paint()
+        cr.select_font_face('Cantarell', 0, 1)
+        cr.set_font_size(20)
+        cr.set_source_rgb(*texto)
+        cr.move_to(20, 36)
+        cr.show_text(titulo)
+        cr.translate(16, 56)
+        mouse, self.mouse = self.mouse, None
+        self.desenhar(self, cr, largura - 32, altura - 16)
+        self.mouse = mouse
+        sup.write_to_png(caminho)
+
+    def desenhar_dica(self, cr, largura, altura, pontos, x0, passo, y, horas, extra):
         """Linha, ponto e balão com temperatura x hora no ponto mais perto do mouse."""
         i = max(0, min(len(pontos) - 1, round((self.mouse - x0) / passo)))
-        px, v, altura = x0 + i * passo, pontos[i], self.get_height()
-        horas = list(self.horas)[-len(pontos):] if self.horas else []
+        px, v = x0 + i * passo, pontos[i]
         quando = horas[i] if len(horas) == len(pontos) else time.time() - (len(pontos) - 1 - i) * INTERVALO
 
         cr.set_source_rgba(0.5, 0.5, 0.5, 0.55)
@@ -903,7 +1014,9 @@ class Grafico(Gtk.DrawingArea):
         cr.set_line_width(2)
         cr.stroke()
 
-        texto = f'{v}°C  ·  {time.strftime("%H:%M:%S", time.localtime(quando))}'
+        j = i - (len(pontos) - len(extra))
+        gpu = f'  ·  GPU {extra[j]}°C' if self.mostrar_extra and 0 <= j < len(extra) else ''
+        texto = f'{v}°C{gpu}  ·  {time.strftime("%H:%M:%S", time.localtime(quando))}'
         cr.select_font_face('Cantarell', 0, 1)
         cr.set_font_size(12)
         ext = cr.text_extents(texto)
@@ -950,11 +1063,18 @@ class Janela(Adw.ApplicationWindow):
         self.minimo, self.maximo = None, None
         self.leitor, self.procs, self.varreu = LeitorProcs(), {}, False
         self.contra = Contramedidas(arquivo=ESTADO)
+        # distrações pausadas à mão no modo Jogo: guardadas à parte, o resfriamento não as retoma sozinho
+        self.distracoes = Contramedidas(arquivo=ESTADO_DISTRACOES, maximo=6)
+        self.gpus = deque(maxlen=HISTORICO)
+        self.sessao, self.mini, self.avisou_som, self.ultima_imagem = None, False, False, None
+        self.linhas_distracao, self.chave_distracoes = [], None
         self.lim = self.config['limites']
         self.mem_baixa = Sustentado(lambda livre: livre < MEM_MIN, MEM_SEGUNDOS)
         self.avisou_memoria, self.alvo_memoria = False, None
         self.protegido, self.jogo_auto, self.jogo_real, self.tentativas = None, True, False, 0
         self.opcoes_jogo, self.mexendo, self.ultimos_pausados = [None], False, None
+        for pid, nome in retomar_esquecidos(ESTADO_DISTRACOES):
+            registrar(f'retomou {nome} (pid {pid}), uma distração que ficou pausada')
         for pid, nome in retomar_esquecidos():
             registrar(f'retomou {nome} (pid {pid}) que ficou pausado da última vez')
 
@@ -1001,14 +1121,18 @@ class Janela(Adw.ApplicationWindow):
         self.aviso.append(self.btn_aviso)
         caixa.append(self.aviso)
 
-        self.pilha = Gtk.Stack(vexpand=True, transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
+        # não homogênea: cada modo tem a própria largura mínima (senão todos herdam a do Gráfico)
+        self.pilha = Gtk.Stack(vexpand=True, transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
+                               hhomogeneous=False, vhomogeneous=False, interpolate_size=True)
         self.pilha.add_named(self.pagina_normal(), 'Normal')
         self.pilha.add_named(self.pagina_grafico(), 'Gráfico')
         self.pilha.add_named(self.pagina_jogo(), 'Jogo')
         self.pilha.add_named(self.pagina_logs(), 'Logs')
         caixa.append(self.pilha)
-        caixa.append(self.rodape())
-        self.set_content(caixa)
+        self.caixa_rodape = self.rodape()
+        caixa.append(self.caixa_rodape)
+        self.toasts = Adw.ToastOverlay(child=caixa)   # avisos rápidos de confirmação, embaixo
+        self.set_content(self.toasts)
 
         self.connect('close-request', self.fechar)
         self.acoes()
@@ -1168,6 +1292,11 @@ class Janela(Adw.ApplicationWindow):
         acao('organizar', lambda *_: self.modo == 'Normal' and self.btn_organizar.set_active(not self.btn_organizar.get_active()))
         acao('limites', lambda *_: self.btn_limites.popup())
         acao('expandir', self.expandir_todos)
+        acao('congelar', lambda *_: self.modo == 'Gráfico' and self.btn_congelar.set_active(not self.btn_congelar.get_active()))
+        acao('salvar_grafico', lambda *_: self.modo == 'Gráfico' and self.salvar_grafico())
+        acao('abrir_imagem', self.abrir_imagem)
+        acao('mini', lambda *_: self.modo == 'Jogo' and self.btn_mini.set_active(not self.btn_mini.get_active()))
+        acao('nova_sessao', lambda *_: self.modo == 'Jogo' and self.nova_sessao(avisar=True))
         acao('soneca', lambda _a, v: self.soneca(v.get_int32()), 'i')
         acao('retomar', lambda *_: self.retomar_tudo('pelo menu') or self.atualizar_telas())
         acao('atalhos', lambda *_: self.janela_atalhos())
@@ -1396,6 +1525,7 @@ class Janela(Adw.ApplicationWindow):
         self.mem_baixa.condicao = lambda livre: livre < lim['memoria']
         self.grafico.linhas = (lim['limite'],)
         self.grafico_g.linhas = (80, lim['pausa'], lim['limite'])
+        Grafico.faixas = (lim['retoma'], lim['pausa'])
         self.grafico_j.linhas = (80, lim['limite'])
         self.lbl_limite_g.set_label(f'limite {lim["limite"]}°C')
         self.lbl_limites.set_label(f'Cores: verde abaixo de {lim["pausa"] - 8}°C, âmbar até {lim["pausa"] - 1}°C, '
@@ -1770,20 +1900,58 @@ class Janela(Adw.ApplicationWindow):
         topo.append(janelas)
         conteudo.append(topo)
 
+        # ferramentas: o que aparece no gráfico, congelar e salvar
+        ferramentas = Gtk.Box(spacing=6)
+        cpu = Gtk.Label(label='● CPU')
+        cpu.add_css_class('legenda-cpu')
+        cpu.set_tooltip_text('A linha muda de cor: verde até a retomada, destaque no meio, vermelha passando da pausa')
+        ferramentas.append(cpu)
+        self.btn_gpu = Gtk.ToggleButton(label='● GPU', active=self.config['grafico_gpu'],
+                                        tooltip_text='Mostrar a temperatura da GPU no mesmo gráfico')
+        self.btn_gpu.add_css_class('legenda-gpu')
+        self.btn_eventos = Gtk.ToggleButton(icon_name='find-location-symbolic', active=self.config['grafico_eventos'],
+                                            tooltip_text='Marcar os eventos: laranja = freio, vermelho = pausa, '
+                                                         'verde = retomada, amarelo = alerta')
+        for b in (self.btn_gpu, self.btn_eventos):
+            b.add_css_class('flat')
+            b.connect('toggled', self.opcoes_grafico)
+            ferramentas.append(b)
+        ferramentas.append(Gtk.Box(hexpand=True))
+        self.pil_congelado = self.pilula('congelado', 'atencao')
+        self.pil_congelado.set_visible(False)
+        self.pil_congelado.set_valign(Gtk.Align.CENTER)
+        ferramentas.append(self.pil_congelado)
+        self.btn_congelar = Gtk.ToggleButton(icon_name='media-playback-pause-symbolic',
+                                             tooltip_text='Congelar o gráfico para analisar (Ctrl+P)')
+        self.btn_congelar.connect('toggled', self.congelar)
+        salvar = Gtk.Button(icon_name='camera-photo-symbolic', tooltip_text='Salvar como imagem em Imagens/Sense8 (Ctrl+S)')
+        salvar.connect('clicked', lambda *_: self.salvar_grafico())
+        for b in (self.btn_congelar, salvar):
+            b.add_css_class('flat')
+            ferramentas.append(b)
+        conteudo.append(ferramentas)
+
         cartao = self.cartao(vexpand=True)
-        self.grafico_g = Grafico(self.historico, PONTOS * 5, 300, (80, 84, 86), self.horas)
+        self.grafico_g = Grafico(self.historico, PONTOS * 5, 300, (80, 84, 86), self.horas, extra=self.gpus)
         self.grafico_g.set_vexpand(True)
         cartao.append(self.grafico_g)
         rodape = Gtk.Box(spacing=8)
-        rodape.append(Gtk.Label(label='Tempo acima de 80°C na janela', xalign=0))
+        rodape.append(Gtk.Label(label='Acima de 80°C', xalign=0))
         self.lbl_acima = self.pilula()
+        self.lbl_acima.set_valign(Gtk.Align.CENTER)
         rodape.append(self.lbl_acima)
+        rodape.append(Gtk.Label(label='Previsão', xalign=0, margin_start=8))
+        self.pil_previsao = self.pilula()
+        self.pil_previsao.set_valign(Gtk.Align.CENTER)
+        self.pil_previsao.set_tooltip_text('Pela inclinação do último minuto')
+        rodape.append(self.pil_previsao)
         self.lbl_limite_g = self.rotulo('', 'suave')
         self.lbl_limite_g.set_hexpand(True)
         self.lbl_limite_g.set_xalign(1)
         rodape.append(self.lbl_limite_g)
         cartao.append(rodape)
         conteudo.append(cartao)
+        self.opcoes_grafico()
 
         minutos = self.config['janela_grafico'] if self.config['janela_grafico'] in JANELAS else 5
         self.botoes_janela[minutos].set_active(True)
@@ -1797,20 +1965,75 @@ class Janela(Adw.ApplicationWindow):
         self.lbl_humor_j = Gtk.Label(label='😊', valign=Gtk.Align.CENTER)   # no jogo, o rosto vem antes de tudo
         self.lbl_humor_j.add_css_class('humor-jogo')
         heroi.append(self.lbl_humor_j)
+        meio = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
         self.lbl_cpu_j = self.rotulo('--°C', 'media')
         self.lbl_cpu_j.set_wrap(False)
-        self.lbl_cpu_j.set_hexpand(True)
-        heroi.append(self.lbl_cpu_j)
+        meio.append(self.lbl_cpu_j)
+        self.lbl_sessao_j = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        self.lbl_sessao_j.add_css_class('suave')
+        meio.append(self.lbl_sessao_j)
+        heroi.append(meio)
         lado = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER)
         caixa, self.lbl_gpu_j = self.chip('GPU')
         lado.append(caixa)
         caixa, self.lbl_ram_j = self.chip('RAM')
         lado.append(caixa)
         heroi.append(lado)
+        self.btn_mini = Gtk.ToggleButton(icon_name='view-pin-symbolic', valign=Gtk.Align.START,
+                                         tooltip_text='Modo mini: só a temperatura, sempre por cima do jogo (Ctrl+M)')
+        self.btn_mini.add_css_class('flat')
+        self.btn_mini.add_css_class('circular')
+        self.btn_mini.connect('toggled', self.alternar_mini)
+        heroi.append(self.btn_mini)
         conteudo.append(heroi)
 
-        self.grafico_j = Grafico(self.historico, PONTOS, 60, (80, LIMITE), self.horas)
-        conteudo.append(self.grafico_j)
+        # o resto rola; no modo mini some tudo e fica só o herói
+        resto = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.grafico_j = Grafico(self.historico, PONTOS, 60, (80, LIMITE), self.horas, extra=self.gpus)
+        self.grafico_j.mostrar_extra = True
+        resto.append(self.grafico_j)
+
+        sessao = self.cartao('Sessão', 'alarm-symbolic')
+        chips = Gtk.Box(spacing=8, homogeneous=True)
+        self.chips_sessao = {}
+        for nome in ('tempo', 'pico', 'média', '≥80°C'):
+            caixa, valor = self.chip(nome)
+            self.chips_sessao[nome] = valor
+            chips.append(caixa)
+        sessao.append(chips)
+        nova = Gtk.Button(label='Nova sessão', halign=Gtk.Align.START, tooltip_text='Zera o cronômetro e as marcas (Ctrl+N)')
+        nova.add_css_class('flat')
+        nova.connect('clicked', lambda *_: self.nova_sessao(avisar=True))
+        sessao.append(nova)
+        resto.append(sessao)
+
+        durante = self.cartao('Durante o jogo', 'emblem-system-symbolic')
+        linha, self.chave_turbo = self.linha_chave('power-profile-performance-symbolic', 'Turbo',
+                                                  'Modo de energia em Desempenho enquanto estiver aqui; volta ao sair',
+                                                  self.config['turbo_jogo'], self.turbo_mudou)
+        durante.append(linha)
+        linha, self.chave_som = self.linha_chave('audio-volume-high-symbolic', 'Aviso sonoro de calor',
+                                                 'Um som quando a CPU passa do limite de pausa',
+                                                 self.config['som_jogo'], self.som_mudou)
+        durante.append(linha)
+        resto.append(durante)
+
+        distracoes = self.cartao('Distrações', 'media-playback-pause-symbolic')
+        distracoes.append(self.rotulo('Pause o que pesa em segundo plano; tudo volta sozinho quando você sair do Jogo', 'suave'))
+        for _ in range(3):
+            linha = Gtk.Box(spacing=10)
+            nome = Gtk.Label(xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END)
+            valor = Gtk.Label(xalign=1, width_chars=5)
+            valor.add_css_class('hora')
+            botao = Gtk.Button(valign=Gtk.Align.CENTER)
+            botao.connect('clicked', self.distracao_clicada)
+            for w in (nome, valor, botao):
+                linha.append(w)
+            distracoes.append(linha)
+            self.linhas_distracao.append((linha, nome, valor, botao))
+        self.lbl_sem_distracao = self.rotulo('Nada pesando em segundo plano', 'suave')
+        distracoes.append(self.lbl_sem_distracao)
+        resto.append(distracoes)
 
         jogo = self.cartao('Jogo protegido', 'applications-games-symbolic')
         escolha = Gtk.Box(spacing=6)
@@ -1824,8 +2047,22 @@ class Janela(Adw.ApplicationWindow):
         jogo.append(escolha)
         self.lbl_jogo = self.rotulo('', 'suave')
         jogo.append(self.lbl_jogo)
-        conteudo.append(jogo)
+        resto.insert_child_after(jogo, self.grafico_j)
+        self.resto_jogo = Gtk.ScrolledWindow(child=resto, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        conteudo.append(self.resto_jogo)
         return conteudo
+
+    def linha_chave(self, icone, titulo, dica, ativa, funcao):
+        linha = Gtk.Box(spacing=10)
+        linha.append(Gtk.Image.new_from_icon_name(icone))
+        textos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
+        textos.append(Gtk.Label(label=titulo, xalign=0))
+        textos.append(self.rotulo(dica, 'suave'))
+        linha.append(textos)
+        chave = Gtk.Switch(valign=Gtk.Align.CENTER, active=ativa)
+        chave.connect('notify::active', funcao)
+        linha.append(chave)
+        return linha, chave
 
     def pagina_logs(self):
         conteudo = self.margens(margin_top=6)
@@ -2029,12 +2266,22 @@ class Janela(Adw.ApplicationWindow):
             self.trocar_modo(modo)
 
     def trocar_modo(self, modo):
+        antes = getattr(self, 'modo', None)
+        if antes and self.get_visible() and not self.mini and antes != modo:   # lembra o tamanho que você deixou
+            self.config['tamanhos'][antes] = list(self.get_default_size())   # o GTK4 atualiza ao redimensionar
+        if antes == 'Jogo' and modo != 'Jogo':
+            self.retomar_distracoes()
+            if self.mini:
+                self.btn_mini.set_active(False)
+        if modo == 'Jogo' and antes != 'Jogo':
+            self.nova_sessao()
         self.modo = modo
+        self.turbo(modo == 'Jogo' and self.config['turbo_jogo'])
         self.btn_organizar.set_visible(modo == 'Normal')
         if modo != 'Normal' and self.btn_organizar.get_active():
             self.btn_organizar.set_active(False)
         self.pilha.set_visible_child_name(modo)
-        self.set_default_size(*TAMANHOS[modo])
+        self.set_default_size(*self.tamanho_do_modo(modo))
         self.config['modo'] = modo
         salvar_config(self.config)
         self.mexendo = True
@@ -2066,6 +2313,178 @@ class Janela(Adw.ApplicationWindow):
             self.contra.quente.zerar()
             self.freio.soltar()
             self.aplicar_energia()
+
+    # region Gráfico e Jogo
+
+    def avisar(self, texto, botao=None, acao=None):
+        toast = Adw.Toast(title=texto, timeout=3)
+        if botao:
+            toast.set_button_label(botao)
+            toast.set_action_name(acao)
+        self.toasts.add_toast(toast)
+
+    def opcoes_grafico(self, *_):
+        self.config['grafico_gpu'] = self.btn_gpu.get_active()
+        self.config['grafico_eventos'] = self.btn_eventos.get_active()
+        salvar_config(self.config)
+        self.grafico_g.mostrar_extra = self.config['grafico_gpu']
+        if not self.config['grafico_eventos']:
+            self.grafico_g.marcas = []
+        self.grafico_g.queue_draw()
+        if hasattr(self, 'modo'):
+            self.atualizar_telas()
+
+    def congelar(self, *_):
+        sim = self.btn_congelar.get_active()
+        self.grafico_g.congelar(sim)
+        self.pil_congelado.set_visible(sim)
+        self.btn_congelar.set_icon_name('media-playback-start-symbolic' if sim else 'media-playback-pause-symbolic')
+
+    def salvar_grafico(self):
+        pasta = os.path.join(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or os.path.expanduser('~'),
+                             'Sense8')
+        os.makedirs(pasta, exist_ok=True)
+        caminho = os.path.join(pasta, time.strftime('grafico-%Y-%m-%d-%H%M%S.png'))
+        minutos = self.grafico_g.pontos * INTERVALO // 60
+        escuro = Adw.StyleManager.get_default().get_dark()
+        try:
+            self.grafico_g.salvar(caminho, f'Sense8 · CPU nos últimos {minutos} min · {time.strftime("%d/%m %H:%M")}',
+                                  escuro=escuro)
+        except (OSError, cairo.Error) as e:
+            self.avisar(f'Não deu para salvar: {e}')
+            return
+        self.ultima_imagem = caminho
+        self.avisar('Gráfico salvo em Imagens/Sense8', 'Abrir', 'win.abrir_imagem')
+
+    def abrir_imagem(self, *_):
+        if self.ultima_imagem:
+            Gio.AppInfo.launch_default_for_uri(GLib.filename_to_uri(self.ultima_imagem), None)
+
+    def previsao(self):
+        """(texto, estilo) pela reta que melhor passa pelo último minuto."""
+        h = list(self.historico)[-20:]
+        if len(h) < 8:
+            return 'medindo…', None
+        n, alvo, atual = len(h), self.lim['pausa'], h[-1]
+        xm, ym = (n - 1) / 2, sum(h) / n
+        a = sum((i - xm) * (v - ym) for i, v in enumerate(h)) / sum((i - xm) ** 2 for i in range(n))   # °C por leitura
+        por_min = a * 60 / INTERVALO
+        if atual >= alvo:
+            return f'acima de {alvo}°C', 'perigo'
+        if por_min >= 0.5:
+            seg = (alvo - atual) / a * INTERVALO
+            if seg <= 600:
+                return f'{alvo}°C em ~{em_pouco(seg)}', 'perigo' if seg <= 120 else 'atencao'
+            return f'subindo {por_min:.1f}°/min'.replace('.', ','), 'atencao'
+        if por_min <= -0.5:
+            return f'esfriando {abs(por_min):.1f}°/min'.replace('.', ','), 'ok'
+        return 'estável', 'ok'
+
+    def nova_sessao(self, avisar=False):
+        self.sessao = {'inicio': time.time(), 'pico': None, 'soma': 0, 'n': 0, 'acima': 0}
+        if avisar:
+            self.avisar('Nova sessão começou')
+            self.atualizar_telas()
+
+    def durante_jogo(self):
+        """A cada leitura no modo Jogo: soma a sessão e toca o aviso de calor uma vez por episódio."""
+        if getattr(self, 'modo', None) != 'Jogo' or self.cpu is None:
+            return
+        if self.sessao is None:
+            self.nova_sessao()
+        s = self.sessao
+        s['pico'] = self.cpu if s['pico'] is None else max(s['pico'], self.cpu)
+        s['soma'] += self.cpu
+        s['n'] += 1
+        s['acima'] += INTERVALO if self.cpu >= 80 else 0
+        pausa = self.lim['pausa']
+        if self.cpu >= pausa and not self.avisou_som:
+            self.avisou_som = True
+            if self.config['som_jogo'] and os.path.exists(SOM_CALOR):
+                try:
+                    Gio.Subprocess.new(['paplay', SOM_CALOR], Gio.SubprocessFlags.STDERR_SILENCE)
+                except GLib.Error:
+                    pass
+        elif self.cpu <= pausa - 3:
+            self.avisou_som = False
+
+    def turbo_mudou(self, *_):
+        self.config['turbo_jogo'] = self.chave_turbo.get_active()
+        salvar_config(self.config)
+        self.turbo(self.config['turbo_jogo'] and getattr(self, 'modo', None) == 'Jogo')
+
+    def turbo(self, ligar):
+        """Desempenho enquanto joga; guarda o modo de antes na config para voltar nele mesmo se o app fechar."""
+        if not self.energia_ok:
+            return
+        if ligar and 'antes_turbo' not in self.config:
+            self.config['antes_turbo'] = self.config['perfil'] if self.config['energia'] else 'desligado'
+            self.definir_energia('desempenho')
+            self.avisar('Turbo ligado: CPU em Desempenho durante o jogo')
+        elif not ligar and 'antes_turbo' in self.config:
+            antes = self.config.pop('antes_turbo')
+            self.definir_energia(antes)
+            salvar_config(self.config)
+            self.avisar('Turbo desligado: modo de energia de volta ao de antes')
+
+    def som_mudou(self, *_):
+        self.config['som_jogo'] = self.chave_som.get_active()
+        salvar_config(self.config)
+
+    def lista_distracoes(self):
+        """Os 3 mais pesados que não são o jogo, nem o Sense8, nem coisa da sessão; os já pausados primeiro."""
+        pausados = [(pid, nome, None) for pid, (nome, _) in self.distracoes.pausados.items()]
+        livres = sorted((p for p in candidatos(self.procs, self.protegido, os.getpid())
+                         if p.cpu >= 3 and p.pid not in self.distracoes.pausados and p.pid != os.getpid()),
+                        key=lambda p: -p.cpu)
+        return (pausados + [(p.pid, p.nome, p.cpu) for p in livres])[:3]
+
+    def distracao_clicada(self, botao):
+        pid = botao.pid
+        if pid in self.distracoes.pausados:
+            nome = self.distracoes.retomar(pid)
+            registrar(f'retomou {nome} (pid {pid}), distração do modo Jogo')
+            self.avisar(f'{nome} voltou')
+        elif pid in self.procs and self.distracoes.pausar(self.procs[pid]):
+            nome = self.procs[pid].nome
+            registrar(f'pausou {nome} (pid {pid}) como distração no modo Jogo')
+            self.avisar(f'{nome} pausado até você sair do Jogo')
+        self.atualizar_telas()
+
+    def retomar_distracoes(self, avisar=True):
+        voltaram = self.distracoes.retomar_todos()
+        for pid, nome in voltaram:
+            registrar(f'retomou {nome} (pid {pid}) ao sair do modo Jogo')
+        if voltaram and avisar:
+            self.avisar(f'{len(voltaram)} distraç{"ões voltaram" if len(voltaram) > 1 else "ão voltou"}')
+
+    def alternar_mini(self, *_):
+        self.mini = self.btn_mini.get_active()
+        self.resto_jogo.set_visible(not self.mini)
+        self.caixa_rodape.set_visible(not self.mini)
+        if self.mini:
+            self.set_default_size(340, 1)
+        else:
+            self.set_default_size(*self.tamanho_do_modo('Jogo'))
+        self.fixar_no_topo(self.mini)
+
+    def fixar_no_topo(self, sim):
+        """GTK4 não tem 'sempre no topo': no X11, pede ao gerenciador de janelas com o wmctrl."""
+        try:
+            gi.require_version('GdkX11', '4.0')
+            from gi.repository import GdkX11
+            superficie = self.get_surface()
+            if not isinstance(superficie, GdkX11.X11Surface):
+                return
+            Gio.Subprocess.new(['wmctrl', '-i', '-r', hex(superficie.get_xid()), '-b', f'{"add" if sim else "remove"},above'],
+                               Gio.SubprocessFlags.STDERR_SILENCE)
+        except (ValueError, ImportError, GLib.Error):
+            pass
+
+    def tamanho_do_modo(self, modo):
+        return tuple(self.config['tamanhos'].get(modo) or TAMANHOS[modo])
+
+    # endregion
 
     def janela_escolhida(self, botao, minutos):
         if botao.get_active():
@@ -2144,6 +2563,7 @@ class Janela(Adw.ApplicationWindow):
 
     def encerrar(self):
         self.retomar_tudo('app fechado')
+        self.retomar_distracoes(avisar=False)
         if self.freio.nivel:   # nunca deixa a CPU freada depois de fechar
             self.freio.soltar()
             self.aplicar_energia(esperar=True)
@@ -2346,6 +2766,8 @@ class Janela(Adw.ApplicationWindow):
             if self.cpu is not None:
                 self.historico.append(self.cpu)
                 self.horas.append(time.time())
+                self.gpus.append(self.gpu if self.gpu is not None else (self.gpus[-1] if self.gpus else self.cpu))
+                self.durante_jogo()
                 self.minimo = self.cpu if self.minimo is None else min(self.minimo, self.cpu)
                 self.maximo = self.cpu if self.maximo is None else max(self.maximo, self.cpu)
             self.nvme = nvme
@@ -2516,12 +2938,39 @@ class Janela(Adw.ApplicationWindow):
                 self.pintar(self.lbl_acima, PILULAS, 'atencao' if acima else 'ok')
             self.chips_g['GPU'].set_label(gpu_txt)
             self.chips_g['RAM'].set_label(ram_txt)
+            texto_p, estilo_p = self.previsao()
+            self.pil_previsao.set_label(texto_p)
+            self.pintar(self.pil_previsao, PILULAS, estilo_p)
+            if self.config['grafico_eventos'] and not self.grafico_g.foto:
+                self.grafico_g.marcas = marcas_do_log(time.time() - self.grafico_g.pontos * INTERVALO - 60)
             self.grafico_g.queue_draw()
 
         else:
             self.lbl_gpu_j.set_label(gpu_txt)
             self.lbl_ram_j.set_label(ram_txt)
-            self.grafico_j.queue_draw()
+            s = self.sessao
+            if s and s['n']:
+                tempo = int(time.time() - s['inicio'])
+                tempo_txt = f'{tempo // 3600}h{tempo % 3600 // 60:02d}' if tempo >= 3600 else f'{tempo // 60} min'
+                media = round(s['soma'] / s['n'])
+                self.lbl_sessao_j.set_label(f'jogando há {tempo_txt} · pico {s["pico"]}°')
+                for nome, valor in (('tempo', tempo_txt), ('pico', f'{s["pico"]}°'), ('média', f'{media}°'),
+                                    ('≥80°C', duracao(s['acima']))):
+                    self.chips_sessao[nome].set_label(valor)
+            if not self.mini:
+                self.grafico_j.queue_draw()
+                lista = self.lista_distracoes() if self.procs else []
+                for i, (linha, nome, valor, botao) in enumerate(self.linhas_distracao):
+                    linha.set_visible(i < len(lista))
+                    if i < len(lista):
+                        pid, n, cpu_p = lista[i]
+                        botao.pid = pid
+                        nome.set_label(n)
+                        valor.set_label('pausado' if cpu_p is None else f'{cpu_p:.0f}%')
+                        botao.set_label('Retomar' if cpu_p is None else 'Pausar')
+                        self.pintar(botao, ('suggested-action',), None if cpu_p is None else None)
+                self.lbl_sem_distracao.set_visible(not lista)
+                self.chave_turbo.set_sensitive(self.energia_ok)
             if self.jogo_auto and not self.mexendo and self.lista_jogo.get_string(0) != self.texto_auto():
                 self.mexendo = True
                 self.lista_jogo.splice(0, 1, [self.texto_auto()])
