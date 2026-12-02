@@ -41,7 +41,7 @@ HISTORICO = 300        # 300 x 3s = 15 minutos
 LIMITE = 86
 MODOS = ['Normal', 'Gráfico', 'Jogo', 'Logs']
 ICONES_MODO = {'Normal': 'view-grid-symbolic', 'Gráfico': 'x-office-presentation-symbolic',
-               'Jogo': 'applications-games-symbolic', 'Logs': 'view-list-symbolic'}
+               'Jogo': 'applications-games-symbolic', 'Logs': 'io.github.aaroncrvl.Sense8-logs-symbolic'}
 ICONE_SONECA = 'io.github.aaroncrvl.Sense8-soneca-symbolic'
 CARTOES = ['hoje', 'bateria', 'grafico', 'guarda', 'eventos', 'processos']   # ordem padrão dos cartões do modo Normal
 TEMAS = {'sistema': ('Seguir o sistema', Adw.ColorScheme.DEFAULT), 'claro': ('Claro', Adw.ColorScheme.FORCE_LIGHT),
@@ -51,7 +51,8 @@ DESTAQUES = {'pessego': ('Pêssego', '#e38c59'), 'salvia': ('Sálvia', '#4fae8a'
 ATALHOS = [
     ('Modos', [("win.modo('Normal')", '<Ctrl>1', 'Modo Normal'), ("win.modo('Gráfico')", '<Ctrl>2', 'Modo Gráfico'),
                ("win.modo('Jogo')", '<Ctrl>3', 'Modo Jogo'), ("win.modo('Logs')", '<Ctrl>4', 'Logs do sistema')]),
-    ('Cartões e limites', [('win.organizar', '<Ctrl>o', 'Organizar cartões'), ('win.limites', '<Ctrl>comma', 'Ajustar limites')]),
+    ('Cartões e limites', [('win.organizar', '<Ctrl>o', 'Organizar cartões'), ('win.limites', '<Ctrl>comma', 'Ajustar limites'),
+                           ('win.expandir', '<Ctrl>e', 'Abrir / recolher todos os cartões')]),
     ('Contramedidas', [('win.soneca(30)', '<Ctrl><Shift>s', 'Soneca de 30 min'),
                        ('win.retomar', '<Ctrl><Shift>r', 'Retomar processos pausados')]),
     ('Janela', [('win.atalhos', '<Ctrl>question', 'Atalhos de teclado'), ('win.fechar', '<Ctrl>w', 'Fechar a janela'),
@@ -153,7 +154,10 @@ levelbar.fina trough { min-height: 6px; }
 .atual { font-weight: 700; opacity: 1; }
 .log-categoria { font-size: 10px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background-color: alpha(currentColor, 0.08); }
 .cartao.alvo { background-color: alpha(DESTAQUE, 0.16); }
-.cartao.minimizado { padding-bottom: 12px; }
+.cartao.minimizado { padding-top: 10px; padding-bottom: 10px; }
+.resumo { font-size: 12px; opacity: 0.6; font-feature-settings: "tnum"; }
+.tendencia { font-size: 12px; font-weight: 700; opacity: 0.75; }
+.clicavel:hover { background-color: alpha(currentColor, 0.03); border-radius: 12px; }
 levelbar.frio block.filled { background-color: #4fae8a; }
 levelbar.morno block.filled { background-color: #d9933f; }
 levelbar.quente block.filled { background-color: #d95f52; }
@@ -780,10 +784,10 @@ def retomar_esquecidos(arquivo=ESTADO):
 
 def ler_config():
     padrao = {'modo': 'Normal', 'janela_grafico': 5, 'contramedidas': False, 'contramedidas_jogo': True,
-              'ordem': list(CARTOES), 'minimizados': [], 'limites': {}, 'tema': 'sistema', 'destaque': 'pessego',
+              'ordem': list(CARTOES), 'minimizados': list(CARTOES), 'limites': {}, 'tema': 'sistema', 'destaque': 'pessego',
               'segundo_plano': True, 'avisou_segundo_plano': False, 'bandeja': True,
               'animacoes': 'completas', 'transicao': 'deslizar', 'periodo_logs': 'Desde que ligou',
-              'energia': False, 'perfil': 'auto'}
+              'energia': False, 'perfil': 'auto', 'detalhes_heroi': False}
     try:
         with open(CONFIG) as f:
             padrao.update(json.load(f))
@@ -928,7 +932,10 @@ class Janela(Adw.ApplicationWindow):
         self.freio = Freio()
         self.energia_ok = os.access(AJUDANTE, os.X_OK)
         epp, maximo, hw = cpu_agora()
-        self.base_cpu = (epp or 'default', None if maximo >= hw else maximo, gpu_agora())   # como o TLP deixou
+        # como o TLP deixa: ele não limita a frequência deste processador, então um limite achado aqui
+        # é sobra do freio de uma execução anterior (fechada à força) e não entra na base
+        self.base_cpu = (epp or 'default', None, gpu_agora())
+        self.sobra_freio = maximo < hw
         self.energia_aplicada, self.tomada_antes, self.ultimo_tick = None, None, time.monotonic()
         self.mostrado = None          # número que está na tela (para a contagem animada)
         self.animando = 0
@@ -937,7 +944,7 @@ class Janela(Adw.ApplicationWindow):
         self.saindo, self.segurando = False, False
         aplicar_tema(self.config['tema'], self.config['destaque'])
         self.minimo, self.maximo = None, None
-        self.leitor, self.procs = LeitorProcs(), {}
+        self.leitor, self.procs, self.varreu = LeitorProcs(), {}, False
         self.contra = Contramedidas(arquivo=ESTADO)
         self.lim = self.config['limites']
         self.mem_baixa = Sustentado(lambda livre: livre < MEM_MIN, MEM_SEGUNDOS)
@@ -1002,6 +1009,9 @@ class Janela(Adw.ApplicationWindow):
         self.aplicar_animacoes()
         self.ligar_bandeja(self.config['bandeja'])
         GLib.timeout_add_seconds(INTERVALO, self.atualizar)
+        if self.energia_ok and (self.config['energia'] or self.sobra_freio):
+            self.energia_aplicada = 'inicio'   # força: aplica o modo escolhido ou tira a sobra do freio
+            self.aplicar_energia(forcar=True)
 
     @staticmethod
     def rotulo(texto, css):
@@ -1043,6 +1053,9 @@ class Janela(Adw.ApplicationWindow):
         rotulo = self.rotulo(titulo, 'titulo')
         rotulo.set_hexpand(True)
         topo.append(rotulo)
+        resumo = Gtk.Label(xalign=1, ellipsize=Pango.EllipsizeMode.END, max_width_chars=30)
+        resumo.add_css_class('resumo')
+        topo.append(resumo)
 
         posicao = Gtk.Label(valign=Gtk.Align.CENTER, visible=False)
         posicao.add_css_class('posicao')
@@ -1058,11 +1071,15 @@ class Janela(Adw.ApplicationWindow):
         setas_revela = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT, child=setas)
         topo.append(setas_revela)
 
-        seta = Gtk.Button(tooltip_text='Minimizar / expandir')
+        seta = Gtk.Button(tooltip_text='Minimizar / expandir', can_target=False)   # o clique é do cabeçalho todo
         seta.add_css_class('flat')
         seta.add_css_class('circular')
         seta.connect('clicked', lambda *_: self.alternar_minimizado(chave))
         topo.append(seta)
+        clique = Gtk.GestureClick()   # o cabeçalho todo abre e fecha, não só a setinha
+        clique.connect('released', lambda *_: not self.btn_organizar.get_active() and self.alternar_minimizado(chave))
+        topo.add_controller(clique)
+        topo.set_cursor(Gdk.Cursor.new_from_name('pointer'))
         caixa.append(topo)
 
         corpo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=8)
@@ -1080,7 +1097,7 @@ class Janela(Adw.ApplicationWindow):
         destino.connect('drop', lambda _d, valor, *_: self.soltar(valor, chave))
         caixa.add_controller(destino)
 
-        self.cartoes[chave] = {'caixa': caixa, 'revela': revela, 'seta': seta, 'posicao': posicao,
+        self.cartoes[chave] = {'caixa': caixa, 'revela': revela, 'seta': seta, 'posicao': posicao, 'resumo': resumo,
                                'setas': setas_revela, 'alca': alca_revela, 'subir': subir, 'descer': descer}
         return corpo
 
@@ -1140,6 +1157,7 @@ class Janela(Adw.ApplicationWindow):
         acao('modo', lambda _a, v: self.botoes_modo[v.get_string()].set_active(True), 's')
         acao('organizar', lambda *_: self.modo == 'Normal' and self.btn_organizar.set_active(not self.btn_organizar.get_active()))
         acao('limites', lambda *_: self.btn_limites.popup())
+        acao('expandir', self.expandir_todos)
         acao('soneca', lambda _a, v: self.soneca(v.get_int32()), 'i')
         acao('retomar', lambda *_: self.retomar_tudo('pelo menu') or self.atualizar_telas())
         acao('atalhos', lambda *_: self.janela_atalhos())
@@ -1374,6 +1392,7 @@ class Janela(Adw.ApplicationWindow):
             c['seta'].set_icon_name('pan-end-symbolic' if minimizado else 'pan-down-symbolic')
             c['posicao'].set_label(f'{i + 1}º')
             c['posicao'].set_visible(organizando)
+            c['resumo'].set_visible(minimizado and not organizando)
             c['setas'].set_reveal_child(organizando)
             c['alca'].set_reveal_child(organizando)
             c['subir'].set_sensitive(i > 0)
@@ -1403,6 +1422,23 @@ class Janela(Adw.ApplicationWindow):
         minimizados = self.config['minimizados']
         minimizados.remove(chave) if chave in minimizados else minimizados.append(chave)
         self.guardar_ordem()
+        if chave not in minimizados:   # abriu: mostra dados frescos na hora, sem esperar o próximo ciclo
+            if chave in ('processos', 'guarda'):
+                self.procs = self.leitor.ler()
+            self.atualizar_telas()
+
+    def aberto(self, chave):
+        return chave not in self.config['minimizados']
+
+    def expandir_todos(self, *_):
+        if self.modo != 'Normal':
+            return
+        algum = any(self.aberto(c) for c in CARTOES)
+        self.config['minimizados'] = list(CARTOES) if algum else []
+        self.guardar_ordem()
+        if not algum:
+            self.procs = self.leitor.ler()
+            self.atualizar_telas()
 
     def organizar(self, *_):
         ativo = self.btn_organizar.get_active()
@@ -1411,7 +1447,7 @@ class Janela(Adw.ApplicationWindow):
         self.aplicar_ordem()
 
     def restaurar_ordem(self, *_):
-        self.config['ordem'], self.config['minimizados'] = list(CARTOES), []
+        self.config['ordem'], self.config['minimizados'] = list(CARTOES), list(CARTOES)
         self.guardar_ordem()
 
     # endregion
@@ -1492,10 +1528,19 @@ class Janela(Adw.ApplicationWindow):
         self.pil_cpu = self.pilula()
         self.pil_cpu.set_halign(Gtk.Align.END)
         direita.append(self.pil_cpu)
+        self.lbl_tendencia = Gtk.Label(xalign=1, visible=False)   # só aparece quando a temperatura está mudando
+        self.lbl_tendencia.add_css_class('tendencia')
+        direita.append(self.lbl_tendencia)
         self.lbl_minmax = Gtk.Label(xalign=1, justify=Gtk.Justification.RIGHT)
         self.lbl_minmax.add_css_class('suave')
-        direita.append(self.lbl_minmax)
+        self.revela_minmax = Gtk.Revealer(child=self.lbl_minmax, reveal_child=self.config['detalhes_heroi'],
+                                          transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
+        direita.append(self.revela_minmax)
         topo.append(direita)
+        topo.set_tooltip_text('Clique para ver mínima, máxima e limite')
+        clique = Gtk.GestureClick()
+        clique.connect('released', self.alternar_detalhes_heroi)
+        topo.add_controller(clique)
         self.caixa_heroi.append(topo)
 
         self.barra = Gtk.LevelBar(min_value=30, max_value=95)
@@ -1510,6 +1555,20 @@ class Janela(Adw.ApplicationWindow):
             chips.append(caixa)
         self.caixa_heroi.append(chips)
         return self.caixa_heroi
+
+    def alternar_detalhes_heroi(self, *_):
+        self.config['detalhes_heroi'] = not self.config['detalhes_heroi']
+        self.revela_minmax.set_reveal_child(self.config['detalhes_heroi'])
+        salvar_config(self.config)
+
+    def tendencia(self):
+        """Compara os últimos 15 s com os 15 s anteriores; None quando está estável."""
+        h = self.historico
+        if len(h) < 10:
+            return None
+        ultimos, antes = list(h)[-5:], list(h)[-10:-5]
+        d = round(sum(ultimos) / 5 - sum(antes) / 5)
+        return d if abs(d) >= 2 else None
 
     def pagina_normal(self):
         pagina = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -1568,9 +1627,7 @@ class Janela(Adw.ApplicationWindow):
             chips.append(caixa)
         bat.append(chips)
         self.lbl_bat = self.rotulo('', 'suave')
-        bat.append(self.lbl_bat)
         self.lbl_tlp = self.rotulo('', 'suave')
-        bat.append(self.lbl_tlp)
 
         # régua: onde o consumo de agora fica entre as faixas
         regua = Gtk.Box(spacing=10)
@@ -1605,10 +1662,12 @@ class Janela(Adw.ApplicationWindow):
             anterior = limite
         explica = self.rotulo('"Dura" é quanto a bateria cheia aguenta naquela faixa, calculado com a capacidade real '
                               'dela hoje. O notebook ocioso com a tela acesa costuma ficar entre 4 e 8 W.', 'suave')
-        caixa_ref = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        caixa_ref = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=6)
+        caixa_ref.append(self.lbl_bat)
+        caixa_ref.append(self.lbl_tlp)
         caixa_ref.append(tabela)
         caixa_ref.append(explica)
-        referencias = Gtk.Expander(label='Referências de consumo', child=caixa_ref)
+        referencias = Gtk.Expander(label='Detalhes e referências de consumo', child=caixa_ref)
         bat.append(referencias)
 
         hoje = self.cartao_movel('hoje', 'Hoje', 'weather-clear-symbolic')
@@ -1811,6 +1870,24 @@ class Janela(Adw.ApplicationWindow):
         self.lbl_logs.set_label(f'{mostrados} relevante{"s" if mostrados != 1 else ""} · '
                                 f'{getattr(self, "escondidos", 0)} avisos técnicos escondidos')
 
+    def atualizar_resumos(self, media, eventos, topo, n, ligada):
+        """Uma linha no cabeçalho de cada cartão recolhido, para ver o principal sem abrir."""
+        d, janela = self.diario.dados, list(self.historico)[-20:]
+        b = bateria() if _BAT else None
+        textos = {
+            'hoje': f'pico {d["pico"]}° · média {media}°' if d['pico'] is not None else '',
+            'grafico': f'{min(janela)}–{max(janela)}°' if janela else '',
+            'guarda': ('em soneca' if self.soneca_ate else f'{n} pausado{"s" if n != 1 else ""}' if n else 'ligadas')
+                      if ligada else 'desligadas',
+            'eventos': f'{eventos[0][0][:5]} · {eventos[0][2]}' if eventos else 'nenhum',
+            'processos': f'{topo[0].nome} {topo[0].cpu:.0f}%' if topo and self.varreu else '',
+            'bateria': (f'{b["carga"]}% · ' + (f'{b["watts"]:.1f} W'.replace('.', ',') + f' · {FAIXAS_W[faixa_w(b["watts"])][1]}'
+                                                if b['status'] == 'Discharging' else 'na tomada')) if b else '',
+        }
+        for chave, texto in textos.items():
+            if not self.aberto(chave):
+                self.cartoes[chave]['resumo'].set_label(texto)
+
     def atualizar_bateria(self):
         b = bateria()
         if not b:
@@ -1853,6 +1930,7 @@ class Janela(Adw.ApplicationWindow):
         textos.append(Gtk.Label(label='Contramedidas automáticas', xalign=0))
         self.lbl_contra = self.rotulo('', 'suave')
         textos.append(self.lbl_contra)
+        self.textos_contra = textos
         linha.append(textos)
         self.chave = Gtk.Switch(valign=Gtk.Align.CENTER)
         self.chave.connect('notify::active', self.chave_mudou)
@@ -1864,12 +1942,16 @@ class Janela(Adw.ApplicationWindow):
         textos.append(Gtk.Label(label='Modo de energia', xalign=0))
         self.lbl_energia = self.rotulo('', 'suave')
         textos.append(self.lbl_energia)
+        self.textos_energia = textos
         energia.append(textos)
         self.seletor_perfil = Gtk.DropDown.new_from_strings([p[0] for p in PERFIS.values()])
         self.seletor_perfil.set_valign(Gtk.Align.CENTER)
         self.seletor_perfil.set_selected(list(PERFIS).index(self.config['perfil']) if self.config['perfil'] in PERFIS else 0)
         self.seletor_perfil.connect('notify::selected', self.perfil_escolhido)
-        energia.append(self.seletor_perfil)
+        self.revela_perfil = Gtk.Revealer(child=self.seletor_perfil, valign=Gtk.Align.CENTER,
+                                          transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT,
+                                          reveal_child=self.config['energia'] and self.energia_ok)
+        energia.append(self.revela_perfil)
         self.chave_energia = Gtk.Switch(valign=Gtk.Align.CENTER, active=self.config['energia'] and self.energia_ok,
                                         sensitive=self.energia_ok)
         self.chave_energia.connect('notify::active', self.energia_mudou)
@@ -2006,7 +2088,7 @@ class Janela(Adw.ApplicationWindow):
         self.retomar_tudo('app fechado')
         if self.freio.nivel:   # nunca deixa a CPU freada depois de fechar
             self.freio.soltar()
-            self.aplicar_energia()
+            self.aplicar_energia(esperar=True)
         self.guardar()
         self.ligar_bandeja(False)
 
@@ -2061,7 +2143,7 @@ class Janela(Adw.ApplicationWindow):
             mhz = min(mhz or freio, freio)
         return epp, mhz, gpu
 
-    def aplicar_energia(self, forcar=False):
+    def aplicar_energia(self, forcar=False, esperar=False):
         if not self.energia_ok:
             return
         alvo = self.alvo_energia()
@@ -2073,8 +2155,10 @@ class Janela(Adw.ApplicationWindow):
             return
         epp, mhz, gpu = alvo
         try:
-            Gio.Subprocess.new(['pkexec', AJUDANTE, epp, str(mhz) if mhz else 'max', gpu],
-                               Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
+            p = Gio.Subprocess.new(['pkexec', AJUDANTE, epp, str(mhz) if mhz else 'max', gpu],
+                                   Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
+            if esperar:   # ao fechar: o polkit recusa se o pai (nós) já tiver saído
+                p.wait()
         except GLib.Error:
             traceback.print_exc()
             return
@@ -2088,6 +2172,7 @@ class Janela(Adw.ApplicationWindow):
 
     def energia_mudou(self, *_):
         self.config['energia'] = self.chave_energia.get_active()
+        self.revela_perfil.set_reveal_child(self.config['energia'])
         salvar_config(self.config)
         self.aplicar_energia()
         self.atualizar_telas()
@@ -2127,7 +2212,8 @@ class Janela(Adw.ApplicationWindow):
 
     def precisa_procs(self, livre):
         """Varrer o /proc é a parte mais cara do ciclo: só varre quando alguém vai usar o resultado."""
-        if self.get_visible() and getattr(self, 'modo', 'Normal') in ('Normal', 'Jogo'):
+        modo = getattr(self, 'modo', 'Normal')
+        if self.get_visible() and (modo == 'Jogo' or modo == 'Normal' and (self.aberto('processos') or self.aberto('guarda'))):
             return True
         if not self.chave.get_active() or self.soneca_ate:
             return False
@@ -2196,7 +2282,8 @@ class Janela(Adw.ApplicationWindow):
         try:
             self.cpu, self.gpu, nvme = sensor('k10temp'), sensor('amdgpu'), sensor('nvme')
             self.ram, livre = memoria()
-            if self.precisa_procs(livre):
+            self.varreu = self.precisa_procs(livre)
+            if self.varreu:
                 self.procs = self.leitor.ler()
             if self.cpu is not None:
                 self.historico.append(self.cpu)
@@ -2264,9 +2351,15 @@ class Janela(Adw.ApplicationWindow):
         self.lbl_energia.set_tooltip_text(None if self.energia_ok else
                                           'O controle de energia precisa de root. Revise e instale com: '
                                           f'pkexec sh {os.path.dirname(os.path.abspath(__file__))}/sistema/instalar.sh')
-        self.lbl_contra.set_tooltip_text(f'Pausa o processo mais pesado se a CPU ficar ≥{self.lim["pausa"]}°C por {SEGUNDOS}s '
-                                         f'(até {MAX_PAUSADOS}) e retoma quando ficar ≤{self.lim["retoma"]}°C por {SEGUNDOS}s. '
-                                         f'Avisa se a memória livre ficar abaixo de {self.lim["memoria"]}%.')
+        self.textos_contra.set_tooltip_text(f'{self.lbl_contra.get_label()}\n\n'
+                                            f'Pausa o processo mais pesado se a CPU ficar ≥{self.lim["pausa"]}°C por {SEGUNDOS}s '
+                                            f'(até {MAX_PAUSADOS}) e retoma quando ficar ≤{self.lim["retoma"]}°C por {SEGUNDOS}s. '
+                                            f'Avisa se a memória livre ficar abaixo de {self.lim["memoria"]}%.')
+        # o rodapé só fala quando há algo acontecendo; o resto fica no tooltip
+        self.lbl_contra.set_visible(ligada and bool(self.soneca_ate or freio or n))
+        self.lbl_energia.set_visible(not self.energia_ok)
+        if self.energia_ok:
+            self.textos_energia.set_tooltip_text(self.lbl_energia.get_label())
         if tuple(self.contra.pausados) != self.ultimos_pausados:
             self.ultimos_pausados = tuple(self.contra.pausados)
             while (filho := self.lista_pausados.get_first_child()):
@@ -2291,10 +2384,16 @@ class Janela(Adw.ApplicationWindow):
             minimo = f'{self.minimo}°' if self.minimo is not None else '--'
             maximo = f'{self.maximo}°' if self.maximo is not None else '--'
             self.lbl_minmax.set_label(f'mín {minimo} · máx {maximo}\nlimite {self.lim["limite"]}°C')
+            d_t = self.tendencia()
+            self.lbl_tendencia.set_visible(d_t is not None)
+            if d_t is not None:
+                self.lbl_tendencia.set_label(f'{"↑" if d_t > 0 else "↓"} {abs(d_t)}° em 15 s')
+                self.pintar(self.lbl_tendencia, ('quente', 'frio'), 'quente' if d_t > 0 else 'frio')
             self.lbl_gpu.set_label(gpu_txt)
             self.lbl_nvme.set_label(f'{self.nvme}°C' if self.nvme is not None else '--')
             self.lbl_ram.set_label(ram_txt)
-            self.grafico.queue_draw()
+            if self.aberto('grafico'):
+                self.grafico.queue_draw()
 
             d = self.diario.dados
             media = self.diario.media()
@@ -2343,6 +2442,7 @@ class Janela(Adw.ApplicationWindow):
                     barra.set_value(min(100, p.cpu))
                     self.pintar(barra, ('frio', 'morno', 'quente'), 'frio' if p.cpu < 50 else 'morno' if p.cpu < 90 else 'quente')
                     valor.set_label(f'{p.cpu:.0f}%')
+            self.atualizar_resumos(media, eventos, topo, n, ligada)
 
         elif self.modo == 'Gráfico':
             janela = list(self.historico)[-self.grafico_g.pontos:]

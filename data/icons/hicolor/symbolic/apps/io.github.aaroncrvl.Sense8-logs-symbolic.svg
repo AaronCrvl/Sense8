@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- linha do tempo do journal: pontos de evento ligados por um traço, cada um com sua linha de texto -->
+  <g fill="#2e3436">
+    <rect x="2.25" y="2" width="1.5" height="12" rx="0.75" opacity="0.45"/>
+    <circle cx="3" cy="3.5" r="1.75"/>
+    <circle cx="3" cy="8" r="1.75"/>
+    <circle cx="3" cy="12.5" r="1.75"/>
+    <rect x="6.5" y="2.5" width="8" height="2" rx="1"/>
+    <rect x="6.5" y="7" width="5.5" height="2" rx="1"/>
+    <rect x="6.5" y="11.5" width="7" height="2" rx="1"/>
+  </g>
+</svg>
