@@ -8,6 +8,7 @@ import signal
 import sys
 import time
 import traceback
+from xml.sax.saxutils import escape
 from collections import defaultdict, deque, namedtuple
 
 import gi
@@ -20,13 +21,29 @@ APP_ID = 'io.github.aaroncrvl.MonitorTemperatura'
 LOG = os.path.expanduser('~/.local/state/monitor-temperatura/guarda.log')
 ESTADO = os.path.expanduser('~/.local/state/monitor-temperatura/pausados.json')
 CONFIG = os.path.expanduser('~/.config/monitor-temperatura/config.json')
+HIST = os.path.expanduser('~/.local/state/monitor-temperatura/historico.json')
+HOJE = os.path.expanduser('~/.local/state/monitor-temperatura/hoje.json')
+AUTOSTART = os.path.expanduser('~/.config/autostart/io.github.aaroncrvl.MonitorTemperatura.desktop')
 INTERVALO = 3          # segundos
 PONTOS = 20            # 20 x 3s = último minuto
 HISTORICO = 300        # 300 x 3s = 15 minutos
 LIMITE = 86
 MODOS = ['Normal', 'Gráfico', 'Jogo']
 ICONES_MODO = {'Normal': 'view-grid-symbolic', 'Gráfico': 'x-office-presentation-symbolic', 'Jogo': 'applications-games-symbolic'}
-CARTOES = ['grafico', 'guarda', 'eventos', 'processos']   # ordem padrão dos cartões do modo Normal
+CARTOES = ['hoje', 'grafico', 'guarda', 'eventos', 'processos']   # ordem padrão dos cartões do modo Normal
+TEMAS = {'sistema': ('Seguir o sistema', Adw.ColorScheme.DEFAULT), 'claro': ('Claro', Adw.ColorScheme.FORCE_LIGHT),
+         'escuro': ('Escuro', Adw.ColorScheme.FORCE_DARK)}
+DESTAQUES = {'pessego': ('Pêssego', '#e38c59'), 'salvia': ('Sálvia', '#4fae8a'),
+             'lavanda': ('Lavanda', '#9a7fd1'), 'ceu': ('Céu', '#4c9bd6')}
+ATALHOS = [
+    ('Modos', [("win.modo('Normal')", '<Ctrl>1', 'Modo Normal'), ("win.modo('Gráfico')", '<Ctrl>2', 'Modo Gráfico'),
+               ("win.modo('Jogo')", '<Ctrl>3', 'Modo Jogo')]),
+    ('Cartões e limites', [('win.organizar', '<Ctrl>o', 'Organizar cartões'), ('win.limites', '<Ctrl>comma', 'Ajustar limites')]),
+    ('Contramedidas', [('win.soneca(30)', '<Ctrl><Shift>s', 'Soneca de 30 min'),
+                       ('win.retomar', '<Ctrl><Shift>r', 'Retomar processos pausados')]),
+    ('Janela', [('win.atalhos', '<Ctrl>question', 'Atalhos de teclado'), ('win.fechar', '<Ctrl>w', 'Fechar a janela'),
+                ('win.sair', '<Ctrl>q', 'Sair de vez')]),
+]
 JANELAS = {1: '1 min', 5: '5 min', 15: '15 min'}
 TAMANHOS = {'Normal': (420, 760), 'Gráfico': (760, 560), 'Jogo': (320, 480)}
 
@@ -84,12 +101,12 @@ levelbar.fina trough { min-height: 6px; }
 .seletor { background-color: alpha(currentColor, 0.07); border-radius: 999px; padding: 3px; }
 .seletor button { border-radius: 999px; min-height: 26px; padding: 0 10px; background: none; box-shadow: none; }
 .seletor button:hover { background-color: alpha(currentColor, 0.07); }
-.seletor button:checked { background-color: alpha(#e38c59, 0.24); color: #e38c59; }
+.seletor button:checked { background-color: alpha(DESTAQUE, 0.24); color: DESTAQUE; }
 .seletor button:checked label { font-family: Quicksand, sans-serif; font-weight: 700; }
 .posicao { font-family: Quicksand, sans-serif; font-weight: 700; font-size: 11px; padding: 0 8px; border-radius: 999px;
-           background-color: alpha(#e38c59, 0.22); color: #e38c59; }
+           background-color: alpha(DESTAQUE, 0.22); color: DESTAQUE; }
 .organizando .cartao { border: 1px dashed alpha(currentColor, 0.28); }
-.cartao.alvo { background-color: alpha(#e38c59, 0.16); }
+.cartao.alvo { background-color: alpha(DESTAQUE, 0.16); }
 .cartao.minimizado { padding-bottom: 12px; }
 levelbar.frio block.filled { background-color: #4fae8a; }
 levelbar.morno block.filled { background-color: #d9933f; }
@@ -138,6 +155,97 @@ def registrar(texto):
 
 def duracao(s):
     return f'{s // 60}min {s % 60:02d}s' if s >= 60 else f'{s}s'
+
+
+_provedor = None
+
+
+def aplicar_tema(tema, destaque):
+    global _provedor
+    cor = DESTAQUES.get(destaque, DESTAQUES['pessego'])[1]
+    if _provedor is None:
+        _provedor = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), _provedor,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    _provedor.load_from_data(CSS.replace(b'DESTAQUE', cor.encode()))
+    Adw.StyleManager.get_default().set_color_scheme(TEMAS.get(tema, TEMAS['sistema'])[1])
+    Grafico.cor = tuple(int(cor[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+
+class Diario:
+    """Resumo do dia (pico, média, tempo quente, pausas); sobrevive ao reinício do app."""
+
+    def __init__(self, arquivo=None):
+        self.arquivo = arquivo
+        self.dados = self.vazio()
+        try:
+            with open(arquivo) as f:
+                salvo = json.load(f)
+            if salvo.get('data') == self.dados['data']:
+                self.dados.update(salvo)
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+
+    @staticmethod
+    def vazio():
+        return {'data': time.strftime('%Y-%m-%d'), 'pico': None, 'hora_pico': '', 'soma': 0, 'n': 0,
+                'acima80': 0, 'acima_pausa': 0, 'pausas': 0}
+
+    def amostra(self, temp, pausa, segundos=INTERVALO):
+        if self.dados['data'] != time.strftime('%Y-%m-%d'):
+            self.dados = self.vazio()
+        if temp is None:
+            return
+        d = self.dados
+        if d['pico'] is None or temp > d['pico']:
+            d['pico'], d['hora_pico'] = temp, time.strftime('%H:%M')
+        d['soma'] += temp
+        d['n'] += 1
+        d['acima80'] += segundos if temp >= 80 else 0
+        d['acima_pausa'] += segundos if temp >= pausa else 0
+
+    def pausou(self):
+        self.dados['pausas'] += 1
+
+    def media(self):
+        return round(self.dados['soma'] / self.dados['n']) if self.dados['n'] else None
+
+    def salvar(self):
+        if self.arquivo:
+            os.makedirs(os.path.dirname(self.arquivo), exist_ok=True)
+            with open(self.arquivo, 'w') as f:
+                json.dump(self.dados, f)
+
+
+def carregar_historico(arquivo=None):
+    """Últimos 15 min salvos; o tempo em que o app ficou fechado é descontado."""
+    try:
+        with open(arquivo or HIST) as f:
+            salvo = json.load(f)
+        perdidos = int((time.time() - salvo['salvo_em']) // INTERVALO)
+        temps = [int(t) for t in salvo['temps']]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    return temps[-(HISTORICO - perdidos):] if perdidos < HISTORICO else []
+
+
+def salvar_historico(historico, arquivo=None):
+    arquivo = arquivo or HIST
+    os.makedirs(os.path.dirname(arquivo), exist_ok=True)
+    with open(arquivo, 'w') as f:
+        json.dump({'salvo_em': time.time(), 'temps': list(historico)}, f)
+
+
+def iniciar_com_sistema(ligar, arquivo=None):
+    arquivo = arquivo or AUTOSTART
+    if ligar:
+        os.makedirs(os.path.dirname(arquivo), exist_ok=True)
+        with open(arquivo, 'w') as f:
+            f.write('[Desktop Entry]\nType=Application\nName=Monitor de Temperatura\n'
+                    f'Exec=python3 {os.path.abspath(__file__)} --segundo-plano\n'
+                    'Icon=io.github.aaroncrvl.MonitorTemperatura\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n')
+    elif os.path.exists(arquivo):
+        os.remove(arquivo)
 
 
 def evento(linha):
@@ -409,14 +517,19 @@ def retomar_esquecidos(arquivo=ESTADO):
 
 def ler_config():
     padrao = {'modo': 'Normal', 'janela_grafico': 5, 'contramedidas': False, 'contramedidas_jogo': True,
-              'ordem': list(CARTOES), 'minimizados': [], 'limites': {}}
+              'ordem': list(CARTOES), 'minimizados': [], 'limites': {}, 'tema': 'sistema', 'destaque': 'pessego',
+              'segundo_plano': True, 'avisou_segundo_plano': False}
     try:
         with open(CONFIG) as f:
             padrao.update(json.load(f))
     except (OSError, ValueError):
         pass
     # cartões novos (ou que sumiram) entram/saem sem perder a ordem escolhida
-    padrao['ordem'] = [c for c in padrao['ordem'] if c in CARTOES] + [c for c in CARTOES if c not in padrao['ordem']]
+    ordem = [c for c in padrao['ordem'] if c in CARTOES]
+    for c in CARTOES:   # cartão novo entra na posição padrão dele
+        if c not in ordem:
+            ordem.insert(min(CARTOES.index(c), len(ordem)), c)
+    padrao['ordem'] = ordem
     padrao['minimizados'] = [c for c in padrao['minimizados'] if c in CARTOES]
     padrao['limites'] = {k: int(padrao['limites'].get(k, v[0])) for k, v in LIMITES.items()}
     return padrao
@@ -429,6 +542,8 @@ def salvar_config(config):
 
 
 class Grafico(Gtk.DrawingArea):
+    cor = (0.89, 0.55, 0.35)
+
     def __init__(self, historico, pontos=PONTOS, altura=90, linhas=(LIMITE,)):
         super().__init__()
         self.historico, self.pontos, self.linhas = historico, pontos, linhas
@@ -475,14 +590,14 @@ class Grafico(Gtk.DrawingArea):
         cr.set_line_width(2.5 if self.pontos <= PONTOS else 1.8)
         cr.set_line_join(1)   # cairo.LINE_JOIN_ROUND
         cr.set_line_cap(1)    # cairo.LINE_CAP_ROUND
-        cr.set_source_rgba(0.89, 0.55, 0.35, 1)
+        cr.set_source_rgba(*self.cor, 1)
         for i, v in enumerate(pontos):
             (cr.move_to if i == 0 else cr.line_to)(x0 + i * passo, y(v))
         cr.stroke_preserve()
         cr.line_to(x0 + (len(pontos) - 1) * passo, altura)
         cr.line_to(x0, altura)
         cr.close_path()
-        cr.set_source_rgba(0.89, 0.55, 0.35, 0.16)
+        cr.set_source_rgba(*self.cor, 0.16)
         cr.fill()
 
 
@@ -490,7 +605,11 @@ class Janela(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title='Monitor de Temperatura')
         self.config = ler_config()
-        self.historico = deque(maxlen=HISTORICO)
+        self.historico = deque(carregar_historico(), maxlen=HISTORICO)
+        self.diario, self.ticks = Diario(HOJE), 0
+        self.soneca_ate, self.soneca_hora = None, ''
+        self.saindo, self.segurando = False, False
+        aplicar_tema(self.config['tema'], self.config['destaque'])
         self.minimo, self.maximo = None, None
         self.leitor, self.procs = LeitorProcs(), {}
         self.contra = Contramedidas(arquivo=ESTADO)
@@ -512,8 +631,10 @@ class Janela(Adw.ApplicationWindow):
         self.btn_restaurar = Gtk.Button(icon_name='edit-undo-symbolic', tooltip_text='Voltar à ordem padrão', visible=False)
         self.btn_restaurar.connect('clicked', self.restaurar_ordem)
         cabecalho.pack_start(self.btn_restaurar)
-        cabecalho.pack_end(Gtk.MenuButton(icon_name='preferences-system-symbolic', tooltip_text='Ajustar limites',
-                                          popover=self.popover_limites()))
+        cabecalho.pack_end(Gtk.MenuButton(icon_name='open-menu-symbolic', tooltip_text='Menu', menu_model=self.menu()))
+        self.btn_limites = Gtk.MenuButton(icon_name='preferences-system-symbolic', tooltip_text='Ajustar limites (Ctrl+,)',
+                                          popover=self.popover_limites())
+        cabecalho.pack_end(self.btn_limites)
         caixa.append(cabecalho)
 
         # aviso de memória (o Adw.Banner só existe a partir da Adw 1.3)
@@ -534,7 +655,8 @@ class Janela(Adw.ApplicationWindow):
         caixa.append(self.rodape())
         self.set_content(caixa)
 
-        self.connect('close-request', lambda *_: self.encerrar() or False)
+        self.connect('close-request', self.fechar)
+        self.acoes()
         self.atualizar()
         modo = self.config['modo'] if self.config['modo'] in MODOS else 'Normal'
         self.botoes_modo[modo].set_active(True)
@@ -621,6 +743,145 @@ class Janela(Adw.ApplicationWindow):
         self.cartoes[chave] = {'caixa': caixa, 'revela': revela, 'seta': seta, 'posicao': posicao,
                                'setas': setas_revela, 'alca': alca_revela, 'subir': subir, 'descer': descer}
         return corpo
+
+    # region Menu, atalhos e segundo plano
+
+    def menu(self):
+        menu = Gio.Menu()
+        tema = Gio.Menu()
+        for chave, (nome, _) in TEMAS.items():
+            tema.append(nome, f'win.tema::{chave}')
+        menu.append_section('Tema', tema)
+        destaque = Gio.Menu()
+        for chave, (nome, _) in DESTAQUES.items():
+            destaque.append(nome, f'win.destaque::{chave}')
+        menu.append_section('Cor de destaque', destaque)
+        contra = Gio.Menu()
+        contra.append('Soneca de 30 min', 'win.soneca(30)')
+        contra.append('Soneca de 1 h', 'win.soneca(60)')
+        contra.append('Acabar com a soneca', 'win.soneca(0)')
+        contra.append('Retomar processos pausados', 'win.retomar')
+        menu.append_section('Contramedidas', contra)
+        geral = Gio.Menu()
+        geral.append('Continuar em segundo plano ao fechar', 'win.segundo_plano')
+        geral.append('Iniciar com o sistema', 'win.iniciar')
+        menu.append_section(None, geral)
+        fim = Gio.Menu()
+        fim.append('Atalhos de teclado', 'win.atalhos')
+        fim.append('Sair de vez', 'win.sair')
+        menu.append_section(None, fim)
+        return menu
+
+    def acoes(self):
+        def acao(nome, funcao, tipo=None):
+            a = Gio.SimpleAction.new(nome, GLib.VariantType.new(tipo) if tipo else None)
+            a.connect('activate', funcao)
+            self.add_action(a)
+
+        def estado(nome, valor, funcao):
+            tipo = GLib.VariantType.new('s') if isinstance(valor, str) else None
+            a = Gio.SimpleAction.new_stateful(nome, tipo, GLib.Variant('s' if tipo else 'b', valor))
+            a.connect('change-state', funcao)
+            self.add_action(a)
+
+        acao('modo', lambda _a, v: self.botoes_modo[v.get_string()].set_active(True), 's')
+        acao('organizar', lambda *_: self.modo == 'Normal' and self.btn_organizar.set_active(not self.btn_organizar.get_active()))
+        acao('limites', lambda *_: self.btn_limites.popup())
+        acao('soneca', lambda _a, v: self.soneca(v.get_int32()), 'i')
+        acao('retomar', lambda *_: self.retomar_tudo('pelo menu') or self.atualizar_telas())
+        acao('atalhos', lambda *_: self.janela_atalhos())
+        acao('fechar', lambda *_: self.close())
+        acao('sair', lambda *_: self.sair())
+        estado('tema', self.config['tema'], self.tema_mudou)
+        estado('destaque', self.config['destaque'], self.tema_mudou)
+        estado('segundo_plano', self.config['segundo_plano'], self.segundo_plano_mudou)
+        estado('iniciar', os.path.exists(AUTOSTART), self.iniciar_mudou)
+
+    def tema_mudou(self, a, valor):
+        a.set_state(valor)
+        self.config[a.get_name()] = valor.get_string()
+        salvar_config(self.config)
+        aplicar_tema(self.config['tema'], self.config['destaque'])
+        for g in (self.grafico, self.grafico_g, self.grafico_j):
+            g.queue_draw()
+
+    def segundo_plano_mudou(self, a, valor):
+        a.set_state(valor)
+        self.config['segundo_plano'] = valor.get_boolean()
+        salvar_config(self.config)
+
+    def iniciar_mudou(self, a, valor):
+        a.set_state(valor)
+        iniciar_com_sistema(valor.get_boolean(), AUTOSTART)
+
+    def janela_atalhos(self):
+        grupos = ''
+        for titulo, itens in ATALHOS:
+            atalhos = ''.join(f'<child><object class="GtkShortcutsShortcut"><property name="title">{escape(t)}</property>'
+                              f'<property name="accelerator">{escape(tecla)}</property></object></child>'
+                              for _, tecla, t in itens)
+            grupos += (f'<child><object class="GtkShortcutsGroup"><property name="title">{escape(titulo)}</property>'
+                       f'{atalhos}</object></child>')
+        xml = ('<interface><object class="GtkShortcutsWindow" id="atalhos"><property name="modal">1</property>'
+               f'<child><object class="GtkShortcutsSection"><property name="section-name">geral</property>{grupos}'
+               '</object></child></object></interface>')
+        janela = Gtk.Builder.new_from_string(xml, -1).get_object('atalhos')
+        janela.set_transient_for(self)
+        janela.present()
+        return janela
+
+    def soneca(self, minutos):
+        if minutos <= 0:
+            self.soneca_ate = None
+        else:
+            self.retomar_tudo('soneca das contramedidas')
+            self.contra.quente.zerar()
+            self.soneca_ate = time.monotonic() + minutos * 60
+            self.soneca_hora = time.strftime('%H:%M', time.localtime(time.time() + minutos * 60))
+            registrar(f'soneca das contramedidas até {self.soneca_hora}')
+        self.atualizar_telas()
+
+    def em_soneca(self):
+        if self.soneca_ate and time.monotonic() >= self.soneca_ate:
+            self.soneca_ate = None
+            self.notificar('contramedidas', 'Soneca acabou', 'As contramedidas automáticas voltaram a funcionar.')
+        return self.soneca_ate is not None
+
+    def fechar(self, *_):
+        if self.config['segundo_plano'] and not self.saindo:
+            self.esconder()
+            if not self.config['avisou_segundo_plano']:
+                self.notificar('segundo-plano', 'O Monitor continua rodando',
+                               'As contramedidas seguem ativas. Abra pelo dock para ver de novo, ou use "Sair de vez" no menu.')
+                self.config['avisou_segundo_plano'] = True
+                salvar_config(self.config)
+            return True
+        self.encerrar()
+        return False
+
+    def esconder(self):
+        self.set_visible(False)
+        if not self.segurando:
+            self.get_application().hold()
+            self.segurando = True
+
+    def mostrar(self):
+        if self.segurando:
+            self.get_application().release()
+            self.segurando = False
+        self.atualizar_telas()
+        self.present()
+
+    def sair(self):
+        self.saindo = True
+        self.encerrar()
+        app = self.get_application()
+        if self.segurando:
+            app.release()
+            self.segurando = False
+        app.quit()
+
+    # endregion
 
     # region Limites
 
@@ -882,6 +1143,17 @@ class Janela(Adw.ApplicationWindow):
                 linha.append(w)
             processos.append(linha)
             self.linhas_processos.append((linha, nome, barra, valor))
+        hoje = self.cartao_movel('hoje', 'Hoje', 'weather-clear-symbolic')
+        chips = Gtk.Box(spacing=8, homogeneous=True)
+        self.chips_hoje = {}
+        for nome in ('pico', 'média', '≥80°C', 'pausas'):
+            caixa, valor = self.chip(nome)
+            self.chips_hoje[nome] = valor
+            chips.append(caixa)
+        hoje.append(chips)
+        self.lbl_hoje = self.rotulo('', 'suave')
+        hoje.append(self.lbl_hoje)
+
         for chave in CARTOES:
             conteudo.append(self.cartoes[chave]['caixa'])
         self.aplicar_ordem()
@@ -1088,6 +1360,7 @@ class Janela(Adw.ApplicationWindow):
         p = self.alvo_memoria
         if p and self.contra.pausar(p):
             registrar(f'pausou {p.nome} (pid {p.pid}) por falta de memória')
+            self.diario.pausou()
             self.notificar('contramedidas', 'Processo pausado', f'{p.nome} (pid {p.pid}) foi pausado para aliviar a memória.')
         self.atualizar_telas()
 
@@ -1106,9 +1379,17 @@ class Janela(Adw.ApplicationWindow):
 
     def encerrar(self):
         self.retomar_tudo('app fechado')
+        self.guardar()
+
+    def guardar(self):
+        try:
+            salvar_historico(self.historico)
+            self.diario.salvar()
+        except OSError:
+            traceback.print_exc()
 
     def contramedidas(self, cpu, livre):
-        if not self.chave.get_active():
+        if not self.chave.get_active() or self.em_soneca():
             return
         if self.jogo_auto and (self.protegido not in self.procs or not self.jogo_real):
             pid, real = detectar_jogo(self.procs, so_jogos=self.tentativas <= 0)
@@ -1120,6 +1401,7 @@ class Janela(Adw.ApplicationWindow):
         for acao, pid, nome in self.contra.passo(cpu, self.procs, time.monotonic(), self.protegido):
             registrar(f'{acao} {nome} (pid {pid}) a {cpu}°C')
             if acao == 'pausou':
+                self.diario.pausou()
                 self.notificar('contramedidas', f'CPU a {cpu}°C: {nome} pausado',
                                f'{nome} (pid {pid}) ficou pausado até a CPU esfriar para {self.lim["retoma"]}°C.')
             else:
@@ -1149,9 +1431,14 @@ class Janela(Adw.ApplicationWindow):
                 self.minimo = self.cpu if self.minimo is None else min(self.minimo, self.cpu)
                 self.maximo = self.cpu if self.maximo is None else max(self.maximo, self.cpu)
             self.nvme = nvme
+            self.diario.amostra(self.cpu, self.lim['pausa'])
+            self.ticks += 1
+            if self.ticks % 20 == 0:   # a cada minuto
+                self.guardar()
             if hasattr(self, 'modo'):
                 self.contramedidas(self.cpu, livre)
-                self.atualizar_telas()
+                if self.get_visible():
+                    self.atualizar_telas()
         except Exception:
             traceback.print_exc()
         return True
@@ -1183,7 +1470,9 @@ class Janela(Adw.ApplicationWindow):
         # contramedidas
         ligada = self.chave.get_active()
         n = len(self.contra.pausados)
-        if ligada:
+        if ligada and self.soneca_ate:
+            self.lbl_contra.set_label(f'em soneca até {self.soneca_hora}')
+        elif ligada:
             self.lbl_contra.set_label(f'pausa ≥{self.lim["pausa"]}°C · retoma ≤{self.lim["retoma"]}°C · '
                                       f'protege {self.nome_protegido()}')
         else:
@@ -1220,13 +1509,22 @@ class Janela(Adw.ApplicationWindow):
             self.lbl_ram.set_label(ram_txt)
             self.grafico.queue_draw()
 
+            d = self.diario.dados
+            media = self.diario.media()
+            self.chips_hoje['pico'].set_label(f'{d["pico"]}°' if d['pico'] is not None else '--')
+            self.chips_hoje['média'].set_label(f'{media}°' if media is not None else '--')
+            self.chips_hoje['≥80°C'].set_label(duracao(d['acima80']))
+            self.chips_hoje['pausas'].set_label(str(d['pausas']))
+            self.lbl_hoje.set_label(f'pico às {d["hora_pico"] or "--"} · ≥{self.lim["pausa"]}°C por {duracao(d["acima_pausa"])}')
+
             guarda = any(p.cmd.endswith('tempguard.sh') for p in self.procs.values())
             parados = sum(p.estado == 'T' for p in self.procs.values())
             self.pil_sessao.set_label('ativa' if guarda else 'inativa')
             self.pintar(self.pil_sessao, PILULAS, 'ok' if guarda else None)
             self.pil_sessao.set_tooltip_text('Pausa se ficar ≥80°C por 6s e retoma ≤70°C' if guarda
                                              else 'Ela só roda durante as sessões do Claude')
-            self.pil_app.set_label((f'{n} pausado{"s" if n != 1 else ""}' if n else 'ligadas') if ligada else 'desligadas')
+            self.pil_app.set_label(('soneca' if self.soneca_ate else f'{n} pausado{"s" if n != 1 else ""}' if n else 'ligadas')
+                                   if ligada else 'desligadas')
             self.pintar(self.pil_app, PILULAS, ('atencao' if n else 'ok') if ligada else None)
             self.pil_parados.set_label(str(parados))
             self.pintar(self.pil_parados, PILULAS, 'atencao' if parados else None)
@@ -1284,17 +1582,22 @@ class Janela(Adw.ApplicationWindow):
 
 class App(Adw.Application):
     def __init__(self, **kw):
+        self.oculto = kw.pop('oculto', False)
         super().__init__(application_id=kw.pop('application_id', APP_ID), **kw)
 
     def do_startup(self):
         Adw.Application.do_startup(self)
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self.sair)
+        for _, itens in ATALHOS:
+            for acao, tecla, _ in itens:
+                self.set_accels_for_action(acao, [tecla, 'F1'] if acao == 'win.atalhos' else [tecla])
 
     def sair(self):
-        janela = self.get_active_window()
-        if janela:
-            janela.encerrar()
+        for janela in self.get_windows():
+            if isinstance(janela, Janela):
+                janela.saindo = True
+                janela.encerrar()
         self.quit()
         return GLib.SOURCE_REMOVE
 
@@ -1304,15 +1607,16 @@ class App(Adw.Application):
         Adw.Application.do_shutdown(self)
 
     def do_activate(self):
-        janela = self.get_active_window()
+        janela = next((j for j in self.get_windows() if isinstance(j, Janela)), None)
         if janela is None:
-            provedor = Gtk.CssProvider()
-            provedor.load_from_data(CSS)
-            Gtk.StyleContext.add_provider_for_display(
-                Gdk.Display.get_default(), provedor, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
             janela = Janela(self)
-        janela.present()
+            if self.oculto:   # aberto pelo início do sistema: só as contramedidas, sem janela
+                self.oculto = False
+                janela.esconder()
+                return
+        janela.mostrar()
 
 
 if __name__ == '__main__':
-    sys.exit(App().run(sys.argv))
+    oculto = '--segundo-plano' in sys.argv
+    sys.exit(App(oculto=oculto).run([a for a in sys.argv if a != '--segundo-plano']))
