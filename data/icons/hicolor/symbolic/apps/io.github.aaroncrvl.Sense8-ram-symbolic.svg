@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- pente de memória em contorno: placa, três chips e contatos com entalhe -->
+  <g fill="none" stroke="#2e3436" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2.25 4.25h11.5a1 1 0 0 1 1 1v5.5h-13.5v-5.5a1 1 0 0 1 1-1z"/>
+    <path d="M4.75 7v1.25M8 7v1.25M11.25 7v1.25"/>
+    <path d="M3.5 13.25h2.5M10 13.25h2.5"/>
+  </g>
+</svg>
