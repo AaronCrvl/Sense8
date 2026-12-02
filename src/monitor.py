@@ -136,6 +136,7 @@ headerbar { background: none; box-shadow: none; }
 .aviso { background-color: alpha(#d9933f, 0.22); border-radius: 16px; padding: 10px 14px; margin: 0 14px 6px 14px; }
 .aviso label { font-weight: 600; }
 levelbar trough { min-height: 10px; border-radius: 999px; }
+levelbar block, levelbar trough { transition: none; }   /* theme transition redrew the whole window every tick */
 levelbar block { border-radius: 999px; }
 levelbar.fina trough { min-height: 6px; }
 .seletor { background-color: alpha(currentColor, 0.07); border-radius: 999px; padding: 3px; }
@@ -1186,11 +1187,12 @@ class Janela(Adw.ApplicationWindow):
         """Atualiza o número grande; em 'Completas' ele conta até o valor novo em ~0,4 s."""
         antes, self.animando = self.mostrado, self.animando + 1
         self.mostrado = cpu
-        if (cpu is None or antes is None or antes == cpu or self.config['animacoes'] != 'completas'
+        # 1 grau de diferença (o caso comum) não anima: cada quadro redesenha a janela inteira
+        if (cpu is None or antes is None or abs(cpu - antes) <= 1 or self.config['animacoes'] != 'completas'
                 or not self.get_visible()):
             self.pintar_temperatura(cpu)
             return
-        geracao, passos = self.animando, 10
+        geracao, passos = self.animando, min(abs(cpu - antes), 6)   # um quadro por grau, no máximo 6
 
         def passo(i=[0]):
             if geracao != self.animando:   # chegou um valor mais novo: este para
@@ -1198,7 +1200,7 @@ class Janela(Adw.ApplicationWindow):
             i[0] += 1
             self.pintar_temperatura(round(antes + (cpu - antes) * i[0] / passos))
             return i[0] < passos
-        GLib.timeout_add(40, passo)
+        GLib.timeout_add(60, passo)
 
     def pintar_temperatura(self, cpu):
         texto = f'{cpu}°C' if cpu is not None else '--°C'
@@ -1435,8 +1437,12 @@ class Janela(Adw.ApplicationWindow):
 
     @staticmethod
     def pintar(widget, classes, nova):
+        """Troca a classe de cor só se mudou: tirar e pôr a mesma classe força o GTK a recalcular o estilo."""
+        if nova and widget.has_css_class(nova) and not any(widget.has_css_class(c) for c in classes if c != nova):
+            return
         for c in classes:
-            widget.remove_css_class(c)
+            if c != nova:
+                widget.remove_css_class(c)
         if nova:
             widget.add_css_class(nova)
 
