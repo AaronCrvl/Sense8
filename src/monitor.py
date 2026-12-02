@@ -2,6 +2,7 @@
 """Monitor de Temperatura: CPU, GPU e NVMe, com o estado da guarda de temperatura,
 modos (Normal, Gráfico, Jogo) e contramedidas automáticas contra calor e falta de memória."""
 import json
+import math
 import os
 import signal
 import sys
@@ -12,7 +13,8 @@ from collections import defaultdict, deque, namedtuple
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
-from gi.repository import Adw, Gio, GLib, Gtk, Gdk  # noqa: E402
+gi.require_version('Pango', '1.0')
+from gi.repository import Adw, Gio, GLib, GObject, Gtk, Gdk, Pango  # noqa: E402
 
 APP_ID = 'io.github.aaroncrvl.MonitorTemperatura'
 LOG = os.path.expanduser('~/.local/state/monitor-temperatura/guarda.log')
@@ -23,12 +25,21 @@ PONTOS = 20            # 20 x 3s = último minuto
 HISTORICO = 300        # 300 x 3s = 15 minutos
 LIMITE = 86
 MODOS = ['Normal', 'Gráfico', 'Jogo']
+ICONES_MODO = {'Normal': 'view-grid-symbolic', 'Gráfico': 'x-office-presentation-symbolic', 'Jogo': 'applications-games-symbolic'}
+CARTOES = ['grafico', 'guarda', 'eventos', 'processos']   # ordem padrão dos cartões do modo Normal
 JANELAS = {1: '1 min', 5: '5 min', 15: '15 min'}
 TAMANHOS = {'Normal': (420, 760), 'Gráfico': (760, 560), 'Jogo': (320, 480)}
 
 # contramedidas
 PAUSA, RETOMA, SEGUNDOS, MAX_PAUSADOS = 84, 72, 10, 3
 MEM_MIN, MEM_SEGUNDOS = 10, 15     # % de memória disponível, segundos seguidos
+# limites ajustáveis pela interface: chave -> (padrão, mínimo, máximo, título, explicação)
+LIMITES = {
+    'limite': (LIMITE, 70, 100, 'Limite', 'linha vermelha nos gráficos'),
+    'pausa': (PAUSA, 60, 99, 'Pausar a partir de', f'°C por {SEGUNDOS}s seguidos'),
+    'retoma': (RETOMA, 50, 95, 'Retomar abaixo de', f'°C por {SEGUNDOS}s seguidos'),
+    'memoria': (MEM_MIN, 5, 30, 'Aviso de memória', '% livre por 15s'),
+}
 CPU_MIN = 5.0                      # não adianta pausar quem quase não usa CPU
 
 UID = os.getuid()
@@ -42,21 +53,51 @@ SESSAO_PREFIXOS = ('gnome-', 'gsd-', 'gdm', 'mutter', 'pipewire', 'dbus', 'syste
 SESSAO_CMD = ('spotify', 'tempguard', 'monitor-temperatura', 'MSBuild.dll', 'VBCSCompiler')
 
 CSS = b"""
-.temp { font-size: 64px; font-weight: 800; }
-.media { font-size: 44px; font-weight: 800; }
-.pequena { font-size: 30px; font-weight: 800; }
-.frio { color: #2ec27e; }
-.morno { color: #e5a50a; }
-.quente { color: #e01b24; }
-.sub { font-size: 15px; opacity: 0.8; }
-.titulo { font-weight: 700; font-size: 13px; opacity: 0.7; }
-.mono { font-family: monospace; font-size: 12px; }
-.aviso { background-color: alpha(#e5a50a, 0.28); padding: 8px 14px; }
+window.background { background-color: mix(@window_bg_color, #f4a261, 0.06); }
+headerbar { background: none; box-shadow: none; }
+.temp { font-family: Quicksand, sans-serif; font-size: 68px; font-weight: 700; }
+.media { font-family: Quicksand, sans-serif; font-size: 46px; font-weight: 700; }
+.pequena { font-family: Quicksand, sans-serif; font-size: 34px; font-weight: 700; }
+.frio { color: #4fae8a; }
+.morno { color: #d9933f; }
+.quente { color: #d95f52; }
+.heroi { padding: 16px 20px; border-radius: 24px; background-color: alpha(currentColor, 0.05); }
+.heroi.frio-fundo { background-color: alpha(#4fae8a, 0.10); }
+.heroi.morno-fundo { background-color: alpha(#d9933f, 0.12); }
+.heroi.quente-fundo { background-color: alpha(#d95f52, 0.14); }
+.cartao { padding: 14px 16px; border-radius: 18px; background-color: alpha(currentColor, 0.05); }
+.titulo { font-family: Quicksand, sans-serif; font-weight: 700; font-size: 13px; opacity: 0.75; }
+.suave { font-size: 12px; opacity: 0.65; }
+.hora { font-family: monospace; font-size: 11px; opacity: 0.55; }
+.chip { padding: 6px 10px; border-radius: 14px; background-color: alpha(currentColor, 0.06); }
+.chip-valor { font-family: Quicksand, sans-serif; font-weight: 700; font-size: 16px; }
+.chip-nome { font-size: 10px; font-weight: 600; opacity: 0.6; }
+.pilula { padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; background-color: alpha(currentColor, 0.08); }
+.pilula.ok { background-color: alpha(#4fae8a, 0.20); color: #3d9474; }
+.pilula.atencao { background-color: alpha(#d9933f, 0.22); color: #b9772a; }
+.pilula.perigo { background-color: alpha(#d95f52, 0.22); color: #c04a3e; }
+.aviso { background-color: alpha(#d9933f, 0.22); border-radius: 16px; padding: 10px 14px; margin: 0 14px 6px 14px; }
 .aviso label { font-weight: 600; }
-levelbar block.filled.frio { background-color: #2ec27e; }
-levelbar block.filled.morno { background-color: #e5a50a; }
-levelbar block.filled.quente { background-color: #e01b24; }
+levelbar trough { min-height: 10px; border-radius: 999px; }
+levelbar block { border-radius: 999px; }
+levelbar.fina trough { min-height: 6px; }
+.seletor { background-color: alpha(currentColor, 0.07); border-radius: 999px; padding: 3px; }
+.seletor button { border-radius: 999px; min-height: 26px; padding: 0 10px; background: none; box-shadow: none; }
+.seletor button:hover { background-color: alpha(currentColor, 0.07); }
+.seletor button:checked { background-color: alpha(#e38c59, 0.24); color: #e38c59; }
+.seletor button:checked label { font-family: Quicksand, sans-serif; font-weight: 700; }
+.posicao { font-family: Quicksand, sans-serif; font-weight: 700; font-size: 11px; padding: 0 8px; border-radius: 999px;
+           background-color: alpha(#e38c59, 0.22); color: #e38c59; }
+.organizando .cartao { border: 1px dashed alpha(currentColor, 0.28); }
+.cartao.alvo { background-color: alpha(#e38c59, 0.16); }
+.cartao.minimizado { padding-bottom: 12px; }
+levelbar.frio block.filled { background-color: #4fae8a; }
+levelbar.morno block.filled { background-color: #d9933f; }
+levelbar.quente block.filled { background-color: #d95f52; }
 """
+
+ESTADOS_CPU = {'frio': ('tranquila', 'ok'), 'morno': ('aquecendo', 'atencao'), 'quente': ('quente', 'perigo')}
+PILULAS = ('ok', 'atencao', 'perigo')
 
 
 def sensor(nome):
@@ -83,10 +124,10 @@ def memoria():
     return 100 - livre, livre
 
 
-def classe(t):
-    if t is None or t < 76:
+def classe(t, pausa=PAUSA):
+    if t is None or t < pausa - 8:
         return 'frio'
-    return 'morno' if t < 84 else 'quente'
+    return 'morno' if t < pausa else 'quente'
 
 
 def registrar(texto):
@@ -97,6 +138,27 @@ def registrar(texto):
 
 def duracao(s):
     return f'{s // 60}min {s % 60:02d}s' if s >= 60 else f'{s}s'
+
+
+def evento(linha):
+    """'HH:MM:SS ORIGEM texto' do guarda.log vira (hora, ícone, texto legível)."""
+    hora, _, resto = linha.partition(' ')
+    if resto.startswith('MONITOR '):
+        resto = resto[len('MONITOR '):]
+    primeira, _, depois = resto.partition(' ')
+    if primeira.isupper():
+        primeira = primeira.capitalize()
+    texto = f'{primeira[:1].upper()}{primeira[1:]} {depois}'.strip()
+    minusculo = texto.lower()
+    if 'paus' in minusculo:
+        icone = 'media-playback-pause-symbolic'
+    elif 'retom' in minusculo:
+        icone = 'media-playback-start-symbolic'
+    elif 'alerta' in minusculo or 'memória' in minusculo:
+        icone = 'dialog-warning-symbolic'
+    else:
+        icone = 'dialog-information-symbolic'
+    return hora, icone, texto
 
 
 # region Processos
@@ -265,6 +327,12 @@ class Contramedidas:
         self.frio = Sustentado(lambda t: t <= retoma, segundos)
         self.pausados = {}   # pid -> (nome, inicio)
 
+    def ajustar(self, pausa, retoma):
+        self.quente.condicao = lambda t: t >= pausa
+        self.frio.condicao = lambda t: t <= retoma
+        self.quente.zerar()
+        self.frio.zerar()
+
     def salvar(self):
         if self.arquivo:
             os.makedirs(os.path.dirname(self.arquivo), exist_ok=True)
@@ -340,12 +408,17 @@ def retomar_esquecidos(arquivo=ESTADO):
 
 
 def ler_config():
-    padrao = {'modo': 'Normal', 'janela_grafico': 5, 'contramedidas': False, 'contramedidas_jogo': True}
+    padrao = {'modo': 'Normal', 'janela_grafico': 5, 'contramedidas': False, 'contramedidas_jogo': True,
+              'ordem': list(CARTOES), 'minimizados': [], 'limites': {}}
     try:
         with open(CONFIG) as f:
             padrao.update(json.load(f))
     except (OSError, ValueError):
         pass
+    # cartões novos (ou que sumiram) entram/saem sem perder a ordem escolhida
+    padrao['ordem'] = [c for c in padrao['ordem'] if c in CARTOES] + [c for c in CARTOES if c not in padrao['ordem']]
+    padrao['minimizados'] = [c for c in padrao['minimizados'] if c in CARTOES]
+    padrao['limites'] = {k: int(padrao['limites'].get(k, v[0])) for k, v in LIMITES.items()}
     return padrao
 
 
@@ -363,22 +436,35 @@ class Grafico(Gtk.DrawingArea):
         self.set_draw_func(self.desenhar)
 
     def desenhar(self, area, cr, largura, altura):
-        cr.set_source_rgba(0.5, 0.5, 0.5, 0.12)
-        cr.rectangle(0, 0, largura, altura)
-        cr.fill()
+        # fundo com cantos arredondados, que também recorta a curva
+        r = min(12, altura / 4)
+        cr.new_sub_path()
+        cr.arc(largura - r, r, r, -math.pi / 2, 0)
+        cr.arc(largura - r, altura - r, r, 0, math.pi / 2)
+        cr.arc(r, altura - r, r, math.pi / 2, math.pi)
+        cr.arc(r, r, r, math.pi, 3 * math.pi / 2)
+        cr.close_path()
+        cr.set_source_rgba(0.5, 0.5, 0.5, 0.08)
+        cr.fill_preserve()
+        cr.clip()
 
         def y(v):
             return altura - (max(30, min(95, v)) - 30) / 65 * altura
 
         # linhas de referência (limite e afins)
-        cores = {80: (0.9, 0.65, 0.04), 84: (0.96, 0.45, 0.1), 86: (0.88, 0.11, 0.14)}
+        linhas = sorted(set(self.linhas), reverse=True)
+        cores = [(0.88, 0.11, 0.14), (0.96, 0.45, 0.1), (0.9, 0.65, 0.04)]
         cr.set_font_size(11)
-        for v in self.linhas:
-            cr.set_source_rgba(*cores.get(v, cores[86]), 0.6)
+        x_texto, y_anterior = 8, None
+        for i, v in enumerate(linhas):
+            cr.set_source_rgba(*cores[min(i, 2)], 0.6)
             cr.set_dash([4, 4])
             cr.move_to(0, y(v)); cr.line_to(largura, y(v)); cr.stroke()
             if altura > 150:
-                cr.move_to(4, y(v) - 3); cr.show_text(f'{v}°C')
+                # rótulos muito próximos vão um ao lado do outro
+                x_texto = x_texto + 44 if y_anterior is not None and y(v) - y_anterior < 12 else 8
+                cr.move_to(x_texto, y(v) - 4); cr.show_text(f'{v}°C')
+                y_anterior = y(v)
         cr.set_dash([])
 
         pontos = list(self.historico)[-self.pontos:]
@@ -387,14 +473,16 @@ class Grafico(Gtk.DrawingArea):
         passo = largura / (self.pontos - 1)
         x0 = largura - passo * (len(pontos) - 1)
         cr.set_line_width(2.5 if self.pontos <= PONTOS else 1.8)
-        cr.set_source_rgba(0.21, 0.52, 0.89, 1)
+        cr.set_line_join(1)   # cairo.LINE_JOIN_ROUND
+        cr.set_line_cap(1)    # cairo.LINE_CAP_ROUND
+        cr.set_source_rgba(0.89, 0.55, 0.35, 1)
         for i, v in enumerate(pontos):
             (cr.move_to if i == 0 else cr.line_to)(x0 + i * passo, y(v))
         cr.stroke_preserve()
         cr.line_to(x0 + (len(pontos) - 1) * passo, altura)
         cr.line_to(x0, altura)
         cr.close_path()
-        cr.set_source_rgba(0.21, 0.52, 0.89, 0.18)
+        cr.set_source_rgba(0.89, 0.55, 0.35, 0.16)
         cr.fill()
 
 
@@ -406,6 +494,7 @@ class Janela(Adw.ApplicationWindow):
         self.minimo, self.maximo = None, None
         self.leitor, self.procs = LeitorProcs(), {}
         self.contra = Contramedidas(arquivo=ESTADO)
+        self.lim = self.config['limites']
         self.mem_baixa = Sustentado(lambda livre: livre < MEM_MIN, MEM_SEGUNDOS)
         self.avisou_memoria, self.alvo_memoria = False, None
         self.protegido, self.jogo_auto, self.jogo_real, self.tentativas = None, True, False, 0
@@ -415,9 +504,16 @@ class Janela(Adw.ApplicationWindow):
 
         caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         cabecalho = Adw.HeaderBar()
-        self.seletor_modo = Gtk.DropDown.new_from_strings(MODOS)
-        self.seletor_modo.set_tooltip_text('Modo')
-        cabecalho.set_title_widget(self.seletor_modo)
+        cabecalho.set_title_widget(self.seletor())
+        self.btn_organizar = Gtk.ToggleButton(icon_name='view-list-bullet-symbolic',
+                                              tooltip_text='Organizar cartões: mover, arrastar e minimizar')
+        self.btn_organizar.connect('toggled', self.organizar)
+        cabecalho.pack_start(self.btn_organizar)
+        self.btn_restaurar = Gtk.Button(icon_name='edit-undo-symbolic', tooltip_text='Voltar à ordem padrão', visible=False)
+        self.btn_restaurar.connect('clicked', self.restaurar_ordem)
+        cabecalho.pack_start(self.btn_restaurar)
+        cabecalho.pack_end(Gtk.MenuButton(icon_name='preferences-system-symbolic', tooltip_text='Ajustar limites',
+                                          popover=self.popover_limites()))
         caixa.append(cabecalho)
 
         # aviso de memória (o Adw.Banner só existe a partir da Adw 1.3)
@@ -430,7 +526,7 @@ class Janela(Adw.ApplicationWindow):
         self.aviso.append(self.btn_aviso)
         caixa.append(self.aviso)
 
-        self.pilha = Gtk.Stack(vexpand=True, transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.pilha = Gtk.Stack(vexpand=True, transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
         self.pilha.add_named(self.pagina_normal(), 'Normal')
         self.pilha.add_named(self.pagina_grafico(), 'Gráfico')
         self.pilha.add_named(self.pagina_jogo(), 'Jogo')
@@ -441,9 +537,8 @@ class Janela(Adw.ApplicationWindow):
         self.connect('close-request', lambda *_: self.encerrar() or False)
         self.atualizar()
         modo = self.config['modo'] if self.config['modo'] in MODOS else 'Normal'
-        self.seletor_modo.set_selected(MODOS.index(modo))
-        self.seletor_modo.connect('notify::selected', self.modo_escolhido)
-        self.trocar_modo(modo)
+        self.botoes_modo[modo].set_active(True)
+        self.aplicar_limites()
         GLib.timeout_add_seconds(INTERVALO, self.atualizar)
 
     @staticmethod
@@ -454,52 +549,360 @@ class Janela(Adw.ApplicationWindow):
 
     @staticmethod
     def margens(**extra):
-        return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
-                       **{'margin_top': 12, 'margin_bottom': 12, 'margin_start': 18, 'margin_end': 18, **extra})
+        return Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                       **{'spacing': 10, 'margin_top': 12, 'margin_bottom': 12, 'margin_start': 14, 'margin_end': 14, **extra})
+
+    @staticmethod
+    def cartao(titulo=None, icone=None, **extra):
+        caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, **extra)
+        caixa.add_css_class('cartao')
+        if titulo:
+            topo = Gtk.Box(spacing=8)
+            if icone:
+                img = Gtk.Image.new_from_icon_name(icone)
+                img.add_css_class('titulo')
+                topo.append(img)
+            topo.append(Janela.rotulo(titulo, 'titulo'))
+            caixa.append(topo)
+        return caixa
+
+    def cartao_movel(self, chave, titulo, icone):
+        """Cartão do modo Normal que pode ser minimizado, movido e arrastado. Devolve o corpo."""
+        caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        caixa.add_css_class('cartao')
+        topo = Gtk.Box(spacing=8)
+        alca = Gtk.Image.new_from_icon_name('list-drag-handle-symbolic')
+        alca_revela = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_RIGHT, child=alca)
+        alca.set_cursor(Gdk.Cursor.new_from_name('grab'))
+        topo.append(alca_revela)
+        img = Gtk.Image.new_from_icon_name(icone)
+        img.add_css_class('titulo')
+        topo.append(img)
+        rotulo = self.rotulo(titulo, 'titulo')
+        rotulo.set_hexpand(True)
+        topo.append(rotulo)
+
+        posicao = Gtk.Label(valign=Gtk.Align.CENTER, visible=False)
+        posicao.add_css_class('posicao')
+        topo.append(posicao)
+        setas = Gtk.Box(spacing=2)
+        subir = Gtk.Button(icon_name='go-up-symbolic', tooltip_text='Mover para cima')
+        descer = Gtk.Button(icon_name='go-down-symbolic', tooltip_text='Mover para baixo')
+        for b, passo in ((subir, -1), (descer, 1)):
+            b.add_css_class('flat')
+            b.add_css_class('circular')
+            b.connect('clicked', lambda _b, p=passo: self.mover(chave, p))
+            setas.append(b)
+        setas_revela = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT, child=setas)
+        topo.append(setas_revela)
+
+        seta = Gtk.Button(tooltip_text='Minimizar / expandir')
+        seta.add_css_class('flat')
+        seta.add_css_class('circular')
+        seta.connect('clicked', lambda *_: self.alternar_minimizado(chave))
+        topo.append(seta)
+        caixa.append(topo)
+
+        corpo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=8)
+        revela = Gtk.Revealer(child=corpo, transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
+        caixa.append(revela)
+
+        # arrastar pela alça e soltar em cima de outro cartão
+        origem = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
+        origem.connect('prepare', lambda *_: Gdk.ContentProvider.new_for_value(chave))
+        origem.connect('drag-begin', lambda fonte, _d: fonte.set_icon(Gtk.WidgetPaintable.new(caixa), 20, 20))
+        alca.add_controller(origem)
+        destino = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
+        destino.connect('enter', lambda *_: caixa.add_css_class('alvo') or Gdk.DragAction.MOVE)
+        destino.connect('leave', lambda *_: caixa.remove_css_class('alvo'))
+        destino.connect('drop', lambda _d, valor, *_: self.soltar(valor, chave))
+        caixa.add_controller(destino)
+
+        self.cartoes[chave] = {'caixa': caixa, 'revela': revela, 'seta': seta, 'posicao': posicao,
+                               'setas': setas_revela, 'alca': alca_revela, 'subir': subir, 'descer': descer}
+        return corpo
+
+    # region Limites
+
+    def popover_limites(self):
+        caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=10, margin_bottom=10,
+                        margin_start=10, margin_end=10, width_request=300)
+        caixa.append(self.rotulo('Limites de temperatura', 'titulo'))
+        self.spins = {}
+        for chave, (_, minimo, maximo, titulo, explicacao) in LIMITES.items():
+            linha = Gtk.Box(spacing=10)
+            textos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
+            textos.append(Gtk.Label(label=titulo, xalign=0))
+            textos.append(self.rotulo(explicacao, 'suave'))
+            linha.append(textos)
+            spin = Gtk.SpinButton.new_with_range(minimo, maximo, 1)
+            spin.set_valign(Gtk.Align.CENTER)
+            spin.set_value(self.lim[chave])
+            spin.connect('value-changed', self.limite_mudou, chave)
+            linha.append(spin)
+            caixa.append(linha)
+            self.spins[chave] = spin
+        self.lbl_limites = self.rotulo('', 'suave')
+        caixa.append(self.lbl_limites)
+        padrao = Gtk.Button(label='Restaurar padrão', halign=Gtk.Align.END)
+        padrao.add_css_class('flat')
+        padrao.connect('clicked', self.limites_padrao)
+        caixa.append(padrao)
+        return Gtk.Popover(child=caixa)
+
+    def limite_mudou(self, spin, chave):
+        if self.mexendo:
+            return
+        self.lim[chave] = int(spin.get_value())
+        # retomar precisa ficar abaixo de pausar, senão pausa e retoma no mesmo instante
+        if chave == 'pausa' and self.lim['retoma'] > self.lim['pausa'] - 4:
+            self.lim['retoma'] = self.lim['pausa'] - 4
+        elif chave == 'retoma' and self.lim['pausa'] < self.lim['retoma'] + 4:
+            self.lim['pausa'] = self.lim['retoma'] + 4
+        self.aplicar_limites()
+
+    def limites_padrao(self, *_):
+        self.lim.update({k: v[0] for k, v in LIMITES.items()})
+        self.aplicar_limites()
+
+    def aplicar_limites(self):
+        lim = self.lim
+        self.mexendo = True
+        for chave, spin in self.spins.items():
+            spin.set_value(lim[chave])
+        self.mexendo = False
+        self.config['limites'] = lim
+        salvar_config(self.config)
+        self.contra.ajustar(lim['pausa'], lim['retoma'])
+        self.mem_baixa.condicao = lambda livre: livre < lim['memoria']
+        self.grafico.linhas = (lim['limite'],)
+        self.grafico_g.linhas = (80, lim['pausa'], lim['limite'])
+        self.grafico_j.linhas = (80, lim['limite'])
+        self.lbl_limite_g.set_label(f'limite {lim["limite"]}°C')
+        self.lbl_limites.set_label(f'Cores: verde abaixo de {lim["pausa"] - 8}°C, âmbar até {lim["pausa"] - 1}°C, '
+                                   f'vermelho a partir de {lim["pausa"]}°C. A guarda da sessão do Claude tem limites próprios.')
+        if hasattr(self, 'modo'):
+            self.atualizar_telas()
+
+    # endregion
+
+    # region Organização dos cartões
+
+    def aplicar_ordem(self):
+        ordem, anterior = self.config['ordem'], None
+        organizando = self.btn_organizar.get_active() if hasattr(self, 'btn_organizar') else False
+        for i, chave in enumerate(ordem):
+            c = self.cartoes[chave]
+            self.lista_cartoes.reorder_child_after(c['caixa'], anterior)
+            anterior = c['caixa']
+            minimizado = chave in self.config['minimizados']
+            c['revela'].set_reveal_child(not minimizado)
+            self.pintar(c['caixa'], ('minimizado',), 'minimizado' if minimizado else None)
+            c['seta'].set_icon_name('pan-end-symbolic' if minimizado else 'pan-down-symbolic')
+            c['posicao'].set_label(f'{i + 1}º')
+            c['posicao'].set_visible(organizando)
+            c['setas'].set_reveal_child(organizando)
+            c['alca'].set_reveal_child(organizando)
+            c['subir'].set_sensitive(i > 0)
+            c['descer'].set_sensitive(i < len(ordem) - 1)
+
+    def guardar_ordem(self):
+        salvar_config(self.config)
+        self.aplicar_ordem()
+
+    def mover(self, chave, passo):
+        ordem = self.config['ordem']
+        i = ordem.index(chave)
+        j = max(0, min(len(ordem) - 1, i + passo))
+        ordem.insert(j, ordem.pop(i))
+        self.guardar_ordem()
+
+    def soltar(self, origem, destino):
+        self.cartoes[destino]['caixa'].remove_css_class('alvo')
+        ordem = self.config['ordem']
+        if origem not in ordem or origem == destino:
+            return False
+        ordem.insert(ordem.index(destino), ordem.pop(ordem.index(origem)))
+        self.guardar_ordem()
+        return True
+
+    def alternar_minimizado(self, chave):
+        minimizados = self.config['minimizados']
+        minimizados.remove(chave) if chave in minimizados else minimizados.append(chave)
+        self.guardar_ordem()
+
+    def organizar(self, *_):
+        ativo = self.btn_organizar.get_active()
+        self.btn_restaurar.set_visible(ativo)
+        self.pintar(self.lista_cartoes, ('organizando',), 'organizando' if ativo else None)
+        self.aplicar_ordem()
+
+    def restaurar_ordem(self, *_):
+        self.config['ordem'], self.config['minimizados'] = list(CARTOES), []
+        self.guardar_ordem()
+
+    # endregion
+
+    @staticmethod
+    def chip(nome):
+        caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        caixa.add_css_class('chip')
+        valor = Gtk.Label(label='--')
+        valor.add_css_class('chip-valor')
+        caixa.append(valor)
+        rotulo = Gtk.Label(label=nome)
+        rotulo.add_css_class('chip-nome')
+        caixa.append(rotulo)
+        return caixa, valor
+
+    @staticmethod
+    def pilula(texto='', estilo=None):
+        lbl = Gtk.Label(label=texto, valign=Gtk.Align.CENTER)
+        lbl.add_css_class('pilula')
+        Janela.pintar(lbl, PILULAS, estilo)
+        return lbl
+
+    @staticmethod
+    def pintar(widget, classes, nova):
+        for c in classes:
+            widget.remove_css_class(c)
+        if nova:
+            widget.add_css_class(nova)
+
+    @staticmethod
+    def linha_status(icone, texto):
+        linha = Gtk.Box(spacing=10)
+        linha.append(Gtk.Image.new_from_icon_name(icone))
+        linha.append(Gtk.Label(label=texto, xalign=0, hexpand=True))
+        pilula = Janela.pilula()
+        linha.append(pilula)
+        return linha, pilula
+
+    def seletor(self):
+        """Pílula com um botão por modo; o modo ativo mostra o nome, os outros só o ícone."""
+        caixa = Gtk.Box(spacing=2, valign=Gtk.Align.CENTER)
+        caixa.add_css_class('seletor')
+        self.botoes_modo, self.nomes_modo, grupo = {}, {}, None
+        for modo in MODOS:
+            conteudo = Gtk.Box(spacing=0)
+            conteudo.append(Gtk.Image.new_from_icon_name(ICONES_MODO[modo]))
+            nome = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_RIGHT, transition_duration=180,
+                                child=Gtk.Label(label=modo, margin_start=6))
+            conteudo.append(nome)
+            b = Gtk.ToggleButton(child=conteudo, group=grupo, tooltip_text=modo)
+            grupo = grupo or b
+            b.connect('toggled', self.modo_escolhido, modo)
+            caixa.append(b)
+            self.botoes_modo[modo], self.nomes_modo[modo] = b, nome
+        return caixa
 
     # region Páginas
 
-    def pagina_normal(self):
-        conteudo = self.margens()
-        conteudo.append(self.rotulo('CPU', 'titulo'))
+    def heroi(self):
+        """Temperatura principal: fica fixa em cima, fora da rolagem."""
+        self.caixa_heroi = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                                   margin_top=6, margin_bottom=8, margin_start=14, margin_end=14)
+        self.caixa_heroi.add_css_class('heroi')
+
+        topo = Gtk.Box(spacing=12)
+        esquerda = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        esquerda.append(self.rotulo('CPU', 'titulo'))
         self.lbl_cpu = self.rotulo('--°C', 'temp')
-        conteudo.append(self.lbl_cpu)
+        esquerda.append(self.lbl_cpu)
+        topo.append(esquerda)
+
+        direita = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, valign=Gtk.Align.CENTER)
+        self.pil_cpu = self.pilula()
+        self.pil_cpu.set_halign(Gtk.Align.END)
+        direita.append(self.pil_cpu)
+        self.lbl_minmax = Gtk.Label(xalign=1, justify=Gtk.Justification.RIGHT)
+        self.lbl_minmax.add_css_class('suave')
+        direita.append(self.lbl_minmax)
+        topo.append(direita)
+        self.caixa_heroi.append(topo)
 
         self.barra = Gtk.LevelBar(min_value=30, max_value=95)
         for nome in ('low', 'high', 'full'):
             self.barra.remove_offset_value(nome)
-        conteudo.append(self.barra)
+        self.caixa_heroi.append(self.barra)
 
-        self.lbl_outros = self.rotulo('', 'sub')
-        conteudo.append(self.lbl_outros)
-        self.lbl_minmax = self.rotulo('', 'sub')
-        conteudo.append(self.lbl_minmax)
+        chips = Gtk.Box(spacing=8, homogeneous=True)
+        for nome, attr in (('GPU', 'lbl_gpu'), ('NVMe', 'lbl_nvme'), ('RAM', 'lbl_ram')):
+            caixa, valor = self.chip(nome)
+            setattr(self, attr, valor)
+            chips.append(caixa)
+        self.caixa_heroi.append(chips)
+        return self.caixa_heroi
 
-        conteudo.append(self.rotulo('ÚLTIMO MINUTO', 'titulo'))
+    def pagina_normal(self):
+        pagina = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        pagina.append(self.heroi())
+
+        conteudo = self.margens(margin_top=0, spacing=12)
+        self.lista_cartoes, self.cartoes = conteudo, {}
+        grafico = self.cartao_movel('grafico', 'Último minuto', 'document-open-recent-symbolic')
         self.grafico = Grafico(self.historico)
-        conteudo.append(self.grafico)
+        grafico.append(self.grafico)
 
-        conteudo.append(self.rotulo('GUARDA', 'titulo'))
-        self.lbl_guarda = self.rotulo('', 'sub')
-        conteudo.append(self.lbl_guarda)
+        guarda = self.cartao_movel('guarda', 'Guarda', 'security-high-symbolic')
+        linha, self.pil_sessao = self.linha_status('system-run-symbolic', 'Guarda da sessão')
+        guarda.append(linha)
+        linha, self.pil_app = self.linha_status('emblem-ok-symbolic', 'Contramedidas do app')
+        guarda.append(linha)
+        linha, self.pil_parados = self.linha_status('media-playback-pause-symbolic', 'Processos pausados agora')
+        guarda.append(linha)
 
-        conteudo.append(self.rotulo('EVENTOS RECENTES', 'titulo'))
-        self.lbl_eventos = self.rotulo('', 'mono')
-        conteudo.append(self.lbl_eventos)
+        eventos = self.cartao_movel('eventos', 'Eventos recentes', 'dialog-information-symbolic')
+        self.linhas_eventos = []
+        for _ in range(5):
+            linha = Gtk.Box(spacing=10)
+            hora = Gtk.Label(valign=Gtk.Align.START)
+            hora.add_css_class('hora')
+            icone = Gtk.Image(valign=Gtk.Align.START)
+            texto = Gtk.Label(xalign=0, hexpand=True, wrap=True, lines=2, ellipsize=Pango.EllipsizeMode.END)
+            for w in (hora, icone, texto):
+                linha.append(w)
+            eventos.append(linha)
+            self.linhas_eventos.append((linha, hora, icone, texto))
+        self.lbl_sem_eventos = self.rotulo('Nenhum evento por enquanto', 'suave')
+        eventos.append(self.lbl_sem_eventos)
 
-        conteudo.append(self.rotulo('MAIOR USO DE CPU', 'titulo'))
-        self.lbl_processos = self.rotulo('', 'mono')
-        conteudo.append(self.lbl_processos)
-        return Gtk.ScrolledWindow(child=conteudo, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        processos = self.cartao_movel('processos', 'Maior uso de CPU', 'power-profile-performance-symbolic')
+        self.linhas_processos = []
+        for _ in range(3):
+            linha = Gtk.Box(spacing=10)
+            nome = Gtk.Label(xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END)
+            barra = Gtk.LevelBar(min_value=0, max_value=100, valign=Gtk.Align.CENTER, width_request=90)
+            barra.add_css_class('fina')
+            for n in ('low', 'high', 'full'):
+                barra.remove_offset_value(n)
+            valor = Gtk.Label(xalign=1, width_chars=5)
+            valor.add_css_class('hora')
+            for w in (nome, barra, valor):
+                linha.append(w)
+            processos.append(linha)
+            self.linhas_processos.append((linha, nome, barra, valor))
+        for chave in CARTOES:
+            conteudo.append(self.cartoes[chave]['caixa'])
+        self.aplicar_ordem()
+
+        pagina.append(Gtk.ScrolledWindow(child=conteudo, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER))
+        return pagina
 
     def pagina_grafico(self):
-        conteudo = self.margens()
-        topo = Gtk.Box(spacing=14)
+        conteudo = self.margens(margin_top=6)
+        topo = Gtk.Box(spacing=12)
         self.lbl_cpu_g = self.rotulo('--°C', 'pequena')
+        self.lbl_cpu_g.set_valign(Gtk.Align.CENTER)
         topo.append(self.lbl_cpu_g)
-        self.lbl_stats = self.rotulo('', 'sub')
-        self.lbl_stats.set_hexpand(True)
-        topo.append(self.lbl_stats)
+
+        chips = Gtk.Box(spacing=6, hexpand=True, homogeneous=True)
+        self.chips_g = {}
+        for nome in ('mín', 'méd', 'máx', 'GPU', 'RAM'):
+            caixa, valor = self.chip(nome)
+            self.chips_g[nome] = valor
+            chips.append(caixa)
+        topo.append(chips)
 
         janelas = Gtk.Box(valign=Gtk.Align.CENTER)
         janelas.add_css_class('linked')
@@ -513,32 +916,45 @@ class Janela(Adw.ApplicationWindow):
         topo.append(janelas)
         conteudo.append(topo)
 
+        cartao = self.cartao(vexpand=True)
         self.grafico_g = Grafico(self.historico, PONTOS * 5, 300, (80, 84, 86))
         self.grafico_g.set_vexpand(True)
-        conteudo.append(self.grafico_g)
-        self.lbl_acima = self.rotulo('', 'sub')
-        conteudo.append(self.lbl_acima)
+        cartao.append(self.grafico_g)
+        rodape = Gtk.Box(spacing=8)
+        rodape.append(Gtk.Label(label='Tempo acima de 80°C na janela', xalign=0))
+        self.lbl_acima = self.pilula()
+        rodape.append(self.lbl_acima)
+        self.lbl_limite_g = self.rotulo('', 'suave')
+        self.lbl_limite_g.set_hexpand(True)
+        self.lbl_limite_g.set_xalign(1)
+        rodape.append(self.lbl_limite_g)
+        cartao.append(rodape)
+        conteudo.append(cartao)
+
         minutos = self.config['janela_grafico'] if self.config['janela_grafico'] in JANELAS else 5
         self.botoes_janela[minutos].set_active(True)
         return conteudo
 
     def pagina_jogo(self):
-        conteudo = self.margens()
-        linha = Gtk.Box(spacing=16)
+        conteudo = self.margens(margin_top=6)
+        heroi = Gtk.Box(spacing=12)
+        heroi.add_css_class('heroi')
+        self.heroi_j = heroi
         self.lbl_cpu_j = self.rotulo('--°C', 'media')
-        linha.append(self.lbl_cpu_j)
-        lado = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
-        self.lbl_gpu_j = self.rotulo('GPU --°C', 'sub')
-        self.lbl_ram_j = self.rotulo('RAM --%', 'sub')
-        lado.append(self.lbl_gpu_j)
-        lado.append(self.lbl_ram_j)
-        linha.append(lado)
-        conteudo.append(linha)
+        self.lbl_cpu_j.set_hexpand(True)
+        heroi.append(self.lbl_cpu_j)
+        lado = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER)
+        caixa, self.lbl_gpu_j = self.chip('GPU')
+        lado.append(caixa)
+        caixa, self.lbl_ram_j = self.chip('RAM')
+        lado.append(caixa)
+        heroi.append(lado)
+        conteudo.append(heroi)
 
         self.grafico_j = Grafico(self.historico, PONTOS, 60, (80, LIMITE))
         conteudo.append(self.grafico_j)
 
-        conteudo.append(self.rotulo('JOGO PROTEGIDO', 'titulo'))
+        jogo = self.cartao('Jogo protegido', 'applications-games-symbolic')
         escolha = Gtk.Box(spacing=6)
         self.lista_jogo = Gtk.StringList.new(['Automático'])
         self.seletor_jogo = Gtk.DropDown(model=self.lista_jogo, hexpand=True)
@@ -547,23 +963,26 @@ class Janela(Adw.ApplicationWindow):
         recarregar.connect('clicked', lambda *_: self.preencher_jogos())
         escolha.append(self.seletor_jogo)
         escolha.append(recarregar)
-        conteudo.append(escolha)
-        self.lbl_jogo = self.rotulo('', 'sub')
-        conteudo.append(self.lbl_jogo)
+        jogo.append(escolha)
+        self.lbl_jogo = self.rotulo('', 'suave')
+        jogo.append(self.lbl_jogo)
+        conteudo.append(jogo)
         return conteudo
 
     def rodape(self):
-        conteudo = self.margens(margin_top=6)
-        conteudo.append(Gtk.Separator())
+        conteudo = self.cartao(margin_top=4, margin_bottom=12, margin_start=14, margin_end=14)
         linha = Gtk.Box(spacing=10)
-        linha.append(Gtk.Label(label='Contramedidas automáticas', xalign=0, hexpand=True))
+        linha.append(Gtk.Image.new_from_icon_name('security-high-symbolic'))
+        textos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
+        textos.append(Gtk.Label(label='Contramedidas automáticas', xalign=0))
+        self.lbl_contra = self.rotulo('', 'suave')
+        textos.append(self.lbl_contra)
+        linha.append(textos)
         self.chave = Gtk.Switch(valign=Gtk.Align.CENTER)
         self.chave.connect('notify::active', self.chave_mudou)
         linha.append(self.chave)
         conteudo.append(linha)
-        self.lbl_contra = self.rotulo('', 'sub')
-        conteudo.append(self.lbl_contra)
-        self.lista_pausados = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.lista_pausados = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, visible=False)
         conteudo.append(self.lista_pausados)
         return conteudo
 
@@ -571,11 +990,16 @@ class Janela(Adw.ApplicationWindow):
 
     # region Modos e escolhas
 
-    def modo_escolhido(self, *_):
-        self.trocar_modo(MODOS[self.seletor_modo.get_selected()])
+    def modo_escolhido(self, botao, modo):
+        self.nomes_modo[modo].set_reveal_child(botao.get_active())
+        if botao.get_active():
+            self.trocar_modo(modo)
 
     def trocar_modo(self, modo):
         self.modo = modo
+        self.btn_organizar.set_visible(modo == 'Normal')
+        if modo != 'Normal' and self.btn_organizar.get_active():
+            self.btn_organizar.set_active(False)
         self.pilha.set_visible_child_name(modo)
         self.set_default_size(*TAMANHOS[modo])
         self.config['modo'] = modo
@@ -697,7 +1121,7 @@ class Janela(Adw.ApplicationWindow):
             registrar(f'{acao} {nome} (pid {pid}) a {cpu}°C')
             if acao == 'pausou':
                 self.notificar('contramedidas', f'CPU a {cpu}°C: {nome} pausado',
-                               f'{nome} (pid {pid}) ficou pausado até a CPU esfriar para {RETOMA}°C.')
+                               f'{nome} (pid {pid}) ficou pausado até a CPU esfriar para {self.lim["retoma"]}°C.')
             else:
                 self.notificar('contramedidas', f'CPU a {cpu}°C: processos retomados', f'{nome} (pid {pid}) voltou a rodar.')
 
@@ -735,15 +1159,17 @@ class Janela(Adw.ApplicationWindow):
     def atualizar_telas(self):
         cpu, gpu = self.cpu, self.gpu
         texto = f'{cpu}°C' if cpu is not None else '--°C'
+        estado = classe(cpu, self.lim['pausa'])
         for lbl in (self.lbl_cpu, self.lbl_cpu_g, self.lbl_cpu_j, self.barra):
-            for c in ('frio', 'morno', 'quente'):
-                lbl.remove_css_class(c)
-            lbl.add_css_class(classe(cpu))
+            self.pintar(lbl, ('frio', 'morno', 'quente'), estado)
+        for caixa in (self.caixa_heroi, self.heroi_j):
+            self.pintar(caixa, ('frio-fundo', 'morno-fundo', 'quente-fundo'), f'{estado}-fundo')
         for lbl in (self.lbl_cpu, self.lbl_cpu_g, self.lbl_cpu_j):
             lbl.set_label(texto)
         if cpu is not None:
             self.barra.set_value(max(30, min(95, cpu)))
-        gpu_txt = gpu if gpu is not None else '--'
+        gpu_txt = f'{gpu}°C' if gpu is not None else '--'
+        ram_txt = f'{self.ram:.0f}%'
 
         # aviso de memória
         alvo = self.alvo_memoria
@@ -758,66 +1184,102 @@ class Janela(Adw.ApplicationWindow):
         ligada = self.chave.get_active()
         n = len(self.contra.pausados)
         if ligada:
-            self.lbl_contra.set_label(f'pausa o mais pesado se ficar ≥{PAUSA}°C por {SEGUNDOS}s (até {MAX_PAUSADOS}), '
-                                      f'retoma ≤{RETOMA}°C por {SEGUNDOS}s; avisa se a memória livre ficar <{MEM_MIN}%\n'
-                                      f'jogo protegido: {self.nome_protegido()}')
+            self.lbl_contra.set_label(f'pausa ≥{self.lim["pausa"]}°C · retoma ≤{self.lim["retoma"]}°C · '
+                                      f'protege {self.nome_protegido()}')
         else:
             self.lbl_contra.set_label('desligadas')
+        self.lbl_contra.set_tooltip_text(f'Pausa o processo mais pesado se a CPU ficar ≥{self.lim["pausa"]}°C por {SEGUNDOS}s '
+                                         f'(até {MAX_PAUSADOS}) e retoma quando ficar ≤{self.lim["retoma"]}°C por {SEGUNDOS}s. '
+                                         f'Avisa se a memória livre ficar abaixo de {self.lim["memoria"]}%.')
         if tuple(self.contra.pausados) != self.ultimos_pausados:
             self.ultimos_pausados = tuple(self.contra.pausados)
             while (filho := self.lista_pausados.get_first_child()):
                 self.lista_pausados.remove(filho)
             for pid, (nome, _) in self.contra.pausados.items():
                 linha = Gtk.Box(spacing=10)
-                linha.append(Gtk.Label(label=f'pausado: {nome} (pid {pid})', xalign=0, hexpand=True))
+                linha.append(Gtk.Image.new_from_icon_name('media-playback-pause-symbolic'))
+                linha.append(Gtk.Label(label=nome, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END))
+                pid_lbl = Gtk.Label(label=f'pid {pid}')
+                pid_lbl.add_css_class('hora')
+                linha.append(pid_lbl)
                 b = Gtk.Button(label='Retomar')
                 b.connect('clicked', self.retomar_um, pid)
                 linha.append(b)
                 self.lista_pausados.append(linha)
+            self.lista_pausados.set_visible(n > 0)
 
         if self.modo == 'Normal':
-            nvme = self.nvme if self.nvme is not None else '--'
-            self.lbl_outros.set_label(f'GPU {gpu_txt}°C     NVMe {nvme}°C     RAM {self.ram:.0f}%')
-            self.lbl_minmax.set_label(f'mín {self.minimo}°C     máx {self.maximo}°C     limite {LIMITE}°C')
+            texto_estado, estilo = ESTADOS_CPU[estado]
+            self.pil_cpu.set_label(texto_estado)
+            self.pintar(self.pil_cpu, PILULAS, estilo)
+            minimo = f'{self.minimo}°' if self.minimo is not None else '--'
+            maximo = f'{self.maximo}°' if self.maximo is not None else '--'
+            self.lbl_minmax.set_label(f'mín {minimo} · máx {maximo}\nlimite {self.lim["limite"]}°C')
+            self.lbl_gpu.set_label(gpu_txt)
+            self.lbl_nvme.set_label(f'{self.nvme}°C' if self.nvme is not None else '--')
+            self.lbl_ram.set_label(ram_txt)
             self.grafico.queue_draw()
 
             guarda = any(p.cmd.endswith('tempguard.sh') for p in self.procs.values())
             parados = sum(p.estado == 'T' for p in self.procs.values())
-            sessao = ('ativa: pausa se ficar ≥80°C por 6s, retoma ≤70°C' if guarda
-                      else 'inativa: ela só roda durante as sessões do Claude')
-            app = f'ligadas, {n} pausado{"s" if n != 1 else ""} pelo app' if ligada else 'desligadas'
-            self.lbl_guarda.set_label(f'guarda da sessão: {sessao}\ncontramedidas do app: {app}\n'
-                                      f'processos pausados agora: {parados}')
+            self.pil_sessao.set_label('ativa' if guarda else 'inativa')
+            self.pintar(self.pil_sessao, PILULAS, 'ok' if guarda else None)
+            self.pil_sessao.set_tooltip_text('Pausa se ficar ≥80°C por 6s e retoma ≤70°C' if guarda
+                                             else 'Ela só roda durante as sessões do Claude')
+            self.pil_app.set_label((f'{n} pausado{"s" if n != 1 else ""}' if n else 'ligadas') if ligada else 'desligadas')
+            self.pintar(self.pil_app, PILULAS, ('atencao' if n else 'ok') if ligada else None)
+            self.pil_parados.set_label(str(parados))
+            self.pintar(self.pil_parados, PILULAS, 'atencao' if parados else None)
 
             try:
                 with open(LOG) as f:
                     eventos = f.read().strip().splitlines()[-5:]
             except OSError:
                 eventos = []
-            self.lbl_eventos.set_label('\n'.join(eventos) if eventos else 'nenhum evento')
+            eventos = [evento(e) for e in reversed(eventos) if e.strip()]
+            for i, (linha, hora, icone, texto) in enumerate(self.linhas_eventos):
+                linha.set_visible(i < len(eventos))
+                if i < len(eventos):
+                    h, ic, t = eventos[i]
+                    hora.set_label(h[:5])
+                    icone.set_from_icon_name(ic)
+                    texto.set_label(t)
+                    texto.set_tooltip_text(t)
+            self.lbl_sem_eventos.set_visible(not eventos)
+
             topo = sorted(self.procs.values(), key=lambda p: -p.cpu)[:3]
-            self.lbl_processos.set_label('\n'.join(f'{p.cpu:5.1f}%  {p.nome}' for p in topo))
+            for i, (linha, nome, barra, valor) in enumerate(self.linhas_processos):
+                linha.set_visible(i < len(topo))
+                if i < len(topo):
+                    p = topo[i]
+                    nome.set_label(p.nome)
+                    barra.set_value(min(100, p.cpu))
+                    self.pintar(barra, ('frio', 'morno', 'quente'), 'frio' if p.cpu < 50 else 'morno' if p.cpu < 90 else 'quente')
+                    valor.set_label(f'{p.cpu:.0f}%')
 
         elif self.modo == 'Gráfico':
             janela = list(self.historico)[-self.grafico_g.pontos:]
             if janela:
                 acima = sum(t >= 80 for t in janela) * INTERVALO
-                self.lbl_stats.set_label(f'mín {min(janela)}°C   méd {sum(janela) / len(janela):.0f}°C   máx {max(janela)}°C\n'
-                                         f'GPU {gpu_txt}°C   RAM {self.ram:.0f}%')
-                self.lbl_acima.set_label(f'tempo acima de 80°C na janela: {duracao(acima)}     limite {LIMITE}°C')
+                for nome, v in (('mín', min(janela)), ('méd', round(sum(janela) / len(janela))), ('máx', max(janela))):
+                    self.chips_g[nome].set_label(f'{v}°')
+                self.lbl_acima.set_label(duracao(acima))
+                self.pintar(self.lbl_acima, PILULAS, 'atencao' if acima else 'ok')
+            self.chips_g['GPU'].set_label(gpu_txt)
+            self.chips_g['RAM'].set_label(ram_txt)
             self.grafico_g.queue_draw()
 
         else:
-            self.lbl_gpu_j.set_label(f'GPU {gpu_txt}°C')
-            self.lbl_ram_j.set_label(f'RAM {self.ram:.0f}%')
+            self.lbl_gpu_j.set_label(gpu_txt)
+            self.lbl_ram_j.set_label(ram_txt)
             self.grafico_j.queue_draw()
             if self.jogo_auto and not self.mexendo and self.lista_jogo.get_string(0) != self.texto_auto():
                 self.mexendo = True
                 self.lista_jogo.splice(0, 1, [self.texto_auto()])
                 self.seletor_jogo.set_selected(0)
                 self.mexendo = False
-            self.lbl_jogo.set_label('nunca é pausado pelas contramedidas' if self.protegido in self.procs
-                                    else 'nenhum jogo encontrado')
+            self.lbl_jogo.set_label('Nunca é pausado pelas contramedidas' if self.protegido in self.procs
+                                    else 'Nenhum jogo encontrado')
 
 
 class App(Adw.Application):
