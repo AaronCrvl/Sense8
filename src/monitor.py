@@ -149,6 +149,7 @@ levelbar.fina trough { min-height: 6px; }
 .soneca { padding: 2px 10px; border-radius: 999px; background-color: alpha(DESTAQUE, 0.22); color: DESTAQUE; }
 .soneca label { font-weight: 700; font-size: 12px; }
 .log-linha { padding: 8px 4px; }
+.atual { font-weight: 700; opacity: 1; }
 .log-categoria { font-size: 10px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background-color: alpha(currentColor, 0.08); }
 .cartao.alvo { background-color: alpha(DESTAQUE, 0.16); }
 .cartao.minimizado { padding-bottom: 12px; }
@@ -219,7 +220,26 @@ def bateria():
         restante = (cheia - agora) / potencia * 3600
     return {'carga': num('capacity'), 'status': status, 'watts': round(potencia / 1e6, 1),
             'restante': int(restante) if restante else None, 'saude': round(cheia / projeto * 100) if projeto else None,
-            'ciclos': num('cycle_count'), 'tomada': _ler(f'{_AC}/online') == '1' if _AC else status != 'Discharging'}
+            'ciclos': num('cycle_count'), 'cheia_wh': round(cheia / 1e6, 1), 'tomada': _ler(f'{_AC}/online') == '1' if _AC else status != 'Discharging'}
+
+
+# faixas de consumo na bateria: (até W, nível, o que costuma ser, estilo da pílula)
+FAIXAS_W = [
+    (6, 'Ótimo', 'tela ligada, quase nada aberto', 'ok'),
+    (10, 'Bom', 'navegar, escrever, ouvir música', 'ok'),
+    (18, 'Moderado', 'vídeo, muitas abas, chamada de vídeo', 'atencao'),
+    (30, 'Alto', 'compilar, Docker, jogos leves', 'perigo'),
+    (None, 'Muito alto', 'jogo pesado, build grande ou algo travado em loop', 'perigo'),
+]
+ESCALA_W = 40   # fim da régua
+
+
+def faixa_w(watts):
+    return next(i for i, (limite, *_) in enumerate(FAIXAS_W) if limite is None or watts <= limite)
+
+
+def horas(h):
+    return f'{int(h)}h{int(h % 1 * 60):02d}'
 
 
 def configuracao_tlp():
@@ -1466,6 +1486,45 @@ class Janela(Adw.ApplicationWindow):
         self.lbl_tlp = self.rotulo('', 'suave')
         bat.append(self.lbl_tlp)
 
+        # régua: onde o consumo de agora fica entre as faixas
+        regua = Gtk.Box(spacing=10)
+        regua.append(Gtk.Label(label='Consumo agora'))
+        self.barra_w = Gtk.LevelBar(min_value=0, max_value=ESCALA_W, hexpand=True, valign=Gtk.Align.CENTER)
+        self.barra_w.add_css_class('fina')
+        for n in ('low', 'high', 'full'):
+            self.barra_w.remove_offset_value(n)
+        regua.append(self.barra_w)
+        self.pil_w = self.pilula()
+        regua.append(self.pil_w)
+        self.linha_regua = regua
+        bat.append(regua)
+
+        tabela = Gtk.Grid(column_spacing=12, row_spacing=6, margin_top=6)
+        for coluna, titulo in enumerate(('Faixa', 'Nível', 'O que costuma ser', 'Dura')):
+            cab = self.rotulo(titulo, 'chip-nome')
+            tabela.attach(cab, coluna, 0, 1, 1)
+        self.linhas_faixa, anterior = [], 0
+        for i, (limite, nivel, exemplo, estilo) in enumerate(FAIXAS_W):
+            faixa = Gtk.Label(label=f'{anterior}–{limite} W' if limite else f'+{anterior} W', xalign=0)
+            faixa.add_css_class('hora')
+            pil = self.pilula(nivel, estilo)
+            pil.set_halign(Gtk.Align.START)
+            texto = Gtk.Label(label=exemplo, xalign=0, wrap=True, hexpand=True)
+            texto.add_css_class('suave')
+            dura = Gtk.Label(xalign=1)
+            dura.add_css_class('hora')
+            for coluna, w in enumerate((faixa, pil, texto, dura)):
+                tabela.attach(w, coluna, i + 1, 1, 1)
+            self.linhas_faixa.append((faixa, texto, dura))
+            anterior = limite
+        explica = self.rotulo('"Dura" é quanto a bateria cheia aguenta naquela faixa, calculado com a capacidade real '
+                              'dela hoje. O notebook ocioso com a tela acesa costuma ficar entre 4 e 8 W.', 'suave')
+        caixa_ref = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        caixa_ref.append(tabela)
+        caixa_ref.append(explica)
+        referencias = Gtk.Expander(label='Referências de consumo', child=caixa_ref)
+        bat.append(referencias)
+
         hoje = self.cartao_movel('hoje', 'Hoje', 'weather-clear-symbolic')
         chips = Gtk.Box(spacing=8, homogeneous=True)
         self.chips_hoje = {}
@@ -1675,6 +1734,22 @@ class Janela(Adw.ApplicationWindow):
         self.chips_bat['restante'].set_label(f'{b["restante"] // 3600}h{b["restante"] % 3600 // 60:02d}'
                                              if b['restante'] else '--')
         self.chips_bat['saúde'].set_label(f'{b["saude"]}%' if b['saude'] else '--')
+        na_bateria = b['status'] == 'Discharging'
+        self.linha_regua.set_visible(na_bateria)
+        if na_bateria:
+            i = faixa_w(b['watts'])
+            _, nivel, _, estilo = FAIXAS_W[i]
+            self.barra_w.set_value(min(ESCALA_W, b['watts']))
+            self.pintar(self.barra_w, ('frio', 'morno', 'quente'), {'ok': 'frio', 'atencao': 'morno'}.get(estilo, 'quente'))
+            self.pil_w.set_label(nivel)
+            self.pintar(self.pil_w, PILULAS, estilo)
+        atual = faixa_w(b['watts']) if na_bateria else None
+        for j, (faixa, texto, dura) in enumerate(self.linhas_faixa):
+            limite, anterior = FAIXAS_W[j][0], FAIXAS_W[j - 1][0] if j else 0
+            if b['cheia_wh']:
+                dura.set_label(f'{horas(b["cheia_wh"] / limite)}+' if limite else f'< {horas(b["cheia_wh"] / anterior)}')
+            for w in (faixa, texto):
+                self.pintar(w, ('atual',), 'atual' if j == atual else None)
         situacao = {'Discharging': 'na bateria', 'Charging': 'carregando', 'Full': 'carregada',
                     'Not charging': 'na tomada, sem carregar'}.get(b['status'], b['status'].lower())
         self.lbl_bat.set_label(f'{situacao} · {b["ciclos"]} ciclos de carga')
