@@ -16,9 +16,7 @@ APP_ID = 'io.github.aaroncrvl.MonitorTemperatura'
 CAMINHO = '/io/github/aaroncrvl/MonitorTemperatura'
 ICONE = 'io.github.aaroncrvl.MonitorTemperatura-symbolic'
 ICONE_SONECA = 'io.github.aaroncrvl.Sense8-soneca-symbolic'
-ICONES = {'cpu': 'io.github.aaroncrvl.Sense8-cpu-symbolic', 'gpu': 'io.github.aaroncrvl.Sense8-gpu-symbolic',
-          'ram': 'io.github.aaroncrvl.Sense8-ram-symbolic'}
-MOSTRA = {'cpu': ('cpu',), 'cpu_gpu': ('cpu', 'gpu'), 'cpu_ram': ('cpu', 'ram'), 'tudo': ('cpu', 'gpu', 'ram'), 'icone': ()}
+ICONE_CPU = 'io.github.aaroncrvl.Sense8-cpu-symbolic'   # com números na barra, o chip diz que é a CPU
 AGORA = os.path.expanduser('~/.local/state/monitor-temperatura/agora.json')
 CONFIG = os.path.expanduser('~/.config/monitor-temperatura/bandeja.json')
 MONITOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'monitor.py')
@@ -47,11 +45,13 @@ def duracao(s):
     return f'{s // 60}min {s % 60:02d}s' if s >= 60 else f'{s}s'
 
 
-def rotulos_barra(a):
-    """Só o número ao lado de cada ícone: o ícone já diz o que é."""
-    if not a:
-        return {'cpu': '--°', 'gpu': '--°', 'ram': '--%'}
-    return {'cpu': graus(a.get('cpu')), 'gpu': graus(a.get('gpu')), 'ram': f'{a.get("ram", "--")}%'}
+def rotulo_barra(a, exibir):
+    """Texto ao lado do ícone, conforme a escolha do usuário."""
+    if not a or exibir == 'icone':
+        return '' if exibir == 'icone' else '--°'
+    cpu, gpu, ram = graus(a.get('cpu')), graus(a.get('gpu')), f'{a.get("ram", "--")}%'
+    return {'cpu': cpu, 'cpu_gpu': f'{cpu}\u2009·\u2009{gpu}', 'cpu_ram': f'{cpu}\u2009·\u2009{ram}',
+            'tudo': f'{cpu}\u2009·\u2009{gpu}\u2009·\u2009{ram}'}.get(exibir, cpu)   # espaço fino: ocupa menos
 
 
 def texto_bateria(b):
@@ -79,7 +79,7 @@ def linhas_menu(a):
         contra = f'Contramedidas ligadas · pausa ≥{a["limites"]["pausa"]}°C'
     return {
         'cpu': f'CPU  {graus(a.get("cpu"), "°C")}  ·  {ESTADOS.get(a.get("estado"), "")}',
-        'gpu': f'GPU  {graus(a.get("gpu"), "°C")}    NVMe  {graus(a.get("nvme"), "°C")}',
+        'gpu': f'GPU  {graus(a.get("gpu"), "°C")}    NVMe  {graus(a.get("nvme"), "°C")}',   # na barra: CPU · GPU · RAM
         'ram': f'RAM  {a.get("ram", "--")}%',
         'bateria': texto_bateria(a.get('bateria')),
         'energia': f'Energia  {a["energia"]["texto"]}' if a.get('energia') else '',
@@ -98,9 +98,7 @@ class Bandeja:
 
         self.ind = Indicador.Indicator.new(f'{APP_ID}.Bandeja', ICONE, Indicador.IndicatorCategory.HARDWARE)
         self.ind.set_title('Sense8')
-        self.ind.set_ordering_index(2)   # a extensão põe o índice maior mais à esquerda
-        self.extras = {}   # GPU e RAM: indicadores à parte, criados só se forem mostrados
-        self.icone_atual = ICONE
+        self.icone_atual = None
         self.mexendo = False
         self.ind.set_status(Indicador.IndicatorStatus.ACTIVE)
 
@@ -162,25 +160,6 @@ class Bandeja:
         self.atualizar()
         GLib.timeout_add_seconds(INTERVALO, self.atualizar)
 
-    def extra(self, chave):
-        """Indicador pequeno da GPU ou da RAM, com um menu curto que leva ao Sense8."""
-        if chave not in self.extras:
-            ind = Indicador.Indicator.new(f'{APP_ID}.Bandeja.{chave}', ICONES[chave], Indicador.IndicatorCategory.HARDWARE)
-            ind.set_title(f'Sense8 · {chave.upper()}')
-            ind.set_ordering_index(1 if chave == 'gpu' else 0)
-            menu = Gtk.Menu()
-            info = Gtk.MenuItem(label='')
-            info.set_sensitive(False)
-            menu.append(info)
-            abrir = Gtk.MenuItem(label='Abrir o Sense8')
-            abrir.connect('activate', lambda *_: self.abrir(''))
-            menu.append(abrir)
-            menu.show_all()
-            ind.set_menu(menu)
-            ind.set_secondary_activate_target(abrir)
-            self.extras[chave] = (ind, info)
-        return self.extras[chave]
-
     def rodando(self):
         try:
             return self.conexao.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
@@ -214,23 +193,13 @@ class Bandeja:
         a = ler(AGORA, {})
         if not a or time.time() - a.get('hora', 0) > 15:
             a = {}
-        mostra = MOSTRA.get(self.config['exibir'], ('cpu',))
-        rotulos = rotulos_barra(a)
+        texto = rotulo_barra(a, self.config['exibir'])
         soneca = bool(a.get('soneca'))
-        icone = ICONE_SONECA if soneca else ICONES['cpu'] if mostra else ICONE   # zzz enquanto está em soneca
-        if icone != self.icone_atual:
+        icone = ICONE_SONECA if soneca else ICONE if self.config['exibir'] == 'icone' else ICONE_CPU
+        if icone != self.icone_atual:   # zzz enquanto as contramedidas estão em soneca
             self.icone_atual = icone
             self.ind.set_icon_full(icone, 'Em soneca' if soneca else 'Sense8')
-        self.ind.set_label(rotulos['cpu'] if mostra else '', '00°')
-        linhas = linhas_menu(a)
-        for chave in ('gpu', 'ram'):
-            if chave in mostra:
-                ind, info = self.extra(chave)
-                ind.set_status(Indicador.IndicatorStatus.ACTIVE)
-                ind.set_label(rotulos[chave], '00°' if chave == 'gpu' else '00%')
-                info.set_label(linhas[chave])
-            elif chave in self.extras:
-                self.extras[chave][0].set_status(Indicador.IndicatorStatus.PASSIVE)
+        self.ind.set_label(texto, '00° · 00° · 00%')
         e = a.get('energia') or {}
         self.item_energia.set_sensitive(bool(e.get('ok')))
         atual = (e.get('perfil') if e.get('ligada') else 'desligado') if e else None
@@ -238,7 +207,7 @@ class Bandeja:
             self.mexendo = True
             self.itens_energia[atual].set_active(True)
             self.mexendo = False
-        for chave, linha in linhas.items():
+        for chave, linha in linhas_menu(a).items():
             self.itens[chave].set_label(linha)
             self.itens[chave].set_visible(bool(linha))
         return True
