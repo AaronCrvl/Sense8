@@ -156,6 +156,7 @@ levelbar.fina trough { min-height: 6px; }
 .cartao.alvo { background-color: alpha(DESTAQUE, 0.16); }
 .cartao.minimizado { padding-top: 10px; padding-bottom: 10px; }
 .resumo { font-size: 12px; opacity: 0.6; font-feature-settings: "tnum"; }
+.humor { font-size: 16px; }
 .tendencia { font-size: 12px; font-weight: 700; opacity: 0.75; }
 .clicavel:hover { background-color: alpha(currentColor, 0.03); border-radius: 12px; }
 levelbar.frio block.filled { background-color: #4fae8a; }
@@ -1519,7 +1520,14 @@ class Janela(Adw.ApplicationWindow):
 
         topo = Gtk.Box(spacing=12)
         esquerda = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
-        esquerda.append(self.rotulo('CPU', 'titulo'))
+        titulo = Gtk.Box(spacing=6, height_request=22)
+        nome = self.rotulo('CPU', 'titulo')
+        nome.set_wrap(False)   # rótulo com quebra numa linha horizontal faz o GTK refazer o layout sem parar
+        titulo.append(nome)
+        self.lbl_humor = Gtk.Label(label='😊', valign=Gtk.Align.CENTER)   # o humor da CPU: esquenta junto com ela
+        self.lbl_humor.add_css_class('humor')
+        titulo.append(self.lbl_humor)
+        esquerda.append(titulo)
         self.lbl_cpu = self.rotulo('--°C', 'temp')
         esquerda.append(self.lbl_cpu)
         topo.append(esquerda)
@@ -1560,6 +1568,21 @@ class Janela(Adw.ApplicationWindow):
         self.config['detalhes_heroi'] = not self.config['detalhes_heroi']
         self.revela_minmax.set_reveal_child(self.config['detalhes_heroi'])
         salvar_config(self.config)
+
+    def humor(self, cpu):
+        """Rostinho que esquenta junto com a CPU, com o motivo para o tooltip."""
+        lim = self.lim
+        if cpu is None:
+            return '😶', 'sem leitura do sensor'
+        if cpu >= lim['limite']:
+            return '🥵', f'fervendo: passou do limite de {lim["limite"]}°C'
+        if cpu >= lim['pausa']:
+            return '🥵', f'quente: acima de {lim["pausa"]}°C, as contramedidas agem'
+        if cpu >= lim['pausa'] - 6:
+            return '😓', 'suando: está esquentando'
+        if cpu > lim['retoma']:
+            return '🙂', 'bem, morna'
+        return '😊', 'tranquila e fresca'
 
     def tendencia(self):
         """Compara os últimos 15 s com os 15 s anteriores; None quando está estável."""
@@ -2384,6 +2407,9 @@ class Janela(Adw.ApplicationWindow):
             minimo = f'{self.minimo}°' if self.minimo is not None else '--'
             maximo = f'{self.maximo}°' if self.maximo is not None else '--'
             self.lbl_minmax.set_label(f'mín {minimo} · máx {maximo}\nlimite {self.lim["limite"]}°C')
+            rosto, motivo = self.humor(cpu)
+            self.lbl_humor.set_label(rosto)
+            self.lbl_humor.set_tooltip_text(f'CPU {motivo}')
             d_t = self.tendencia()
             self.lbl_tendencia.set_visible(d_t is not None)
             if d_t is not None:
