@@ -145,7 +145,9 @@ headerbar { background: none; box-shadow: none; }
 .frio { color: #4fae8a; }
 .morno { color: #d9933f; }
 .quente { color: #d95f52; }
-.heroi { padding: 16px 20px; border-radius: 24px; background-color: alpha(currentColor, 0.05); }
+.heroi { padding: 16px 20px; border-radius: 24px; background-color: alpha(currentColor, 0.05);
+         transition: background-color 600ms ease-out; }
+.temp, .media, .pequena { transition: color 600ms ease-out; }
 .heroi.frio-fundo { background-color: alpha(#4fae8a, 0.10); }
 .heroi.morno-fundo { background-color: alpha(#d9933f, 0.12); }
 .heroi.quente-fundo { background-color: alpha(#d95f52, 0.14); }
@@ -182,6 +184,10 @@ levelbar.fina trough { min-height: 6px; }
 .cartao.alvo { background-color: alpha(DESTAQUE, 0.16); }
 .cartao.minimizado { padding-top: 10px; padding-bottom: 10px; }
 .resumo { font-size: 12px; opacity: 0.6; font-feature-settings: "tnum"; }
+.resumo.morno, .resumo.quente { opacity: 1; font-weight: 700; }
+.dia-logs { font-weight: 700; font-size: 11px; letter-spacing: 0.4px; opacity: 0.6; padding: 10px 12px 4px 12px; }
+.original { font-family: monospace; font-size: 11px; opacity: 0.75; padding: 6px 8px; border-radius: 8px;
+            background-color: alpha(currentColor, 0.05); }
 .humor { font-size: 16px; }
 .legenda-cpu { color: #e38c59; font-weight: 700; font-size: 12px; margin: 0 6px; }
 .legenda-gpu { color: #789ef2; font-weight: 700; font-size: 12px; }
@@ -400,6 +406,9 @@ def resumo_tlp(tlp, tomada):
 # endregion
 
 
+_mem = [0, 0]   # KiB: total, em uso (da última leitura)
+
+
 def memoria():
     """(% usada, % disponível) a partir do /proc/meminfo."""
     campos = {}
@@ -408,6 +417,7 @@ def memoria():
             nome, valor = linha.split(':', 1)
             campos[nome] = int(valor.split()[0])
     livre = campos['MemAvailable'] / campos['MemTotal'] * 100
+    _mem[:] = [campos['MemTotal'], campos['MemTotal'] - campos['MemAvailable']]
     return 100 - livre, livre
 
 
@@ -991,6 +1001,18 @@ class Grafico(Gtk.DrawingArea):
                 cr.move_to(x_texto, y(v) - 4); cr.show_text(f'{v}°C')
                 y_anterior = y(v)
         cr.set_dash([])
+        grande = altura > 150
+        if grande:   # grade discreta a cada 10°, com o valor na direita (some perto das linhas de referência)
+            cr.set_font_size(10)
+            for v in (40, 50, 60, 70, 80, 90):
+                if any(abs(v - r) < 3 for r in linhas):
+                    continue
+                cr.set_source_rgba(0.5, 0.5, 0.5, 0.12)
+                cr.set_line_width(1)
+                cr.move_to(0, y(v)); cr.line_to(largura, y(v)); cr.stroke()
+                cr.set_source_rgba(0.5, 0.5, 0.5, 0.55)
+                rotulo = f'{v}°'
+                cr.move_to(largura - cr.text_extents(rotulo).x_advance - 8, y(v) - 3); cr.show_text(rotulo)
 
         if self.foto:
             pontos, horas, extra = self.foto
@@ -1001,6 +1023,22 @@ class Grafico(Gtk.DrawingArea):
         passo = largura / (self.pontos - 1)
         x0 = largura - passo * (len(pontos) - 1)
         x_fim = x0 + (len(pontos) - 1) * passo
+        if grande and horas:   # horas de relógio embaixo: de 15 s em 15 s no gráfico de 1 min, de 1 min no de 5...
+            total = (self.pontos - 1) * INTERVALO
+            degrau = 15 if total <= 60 else 60 if total <= 300 else 180
+            t_fim = horas[-1]
+            t = (t_fim // degrau) * degrau
+            cr.set_font_size(10)
+            while t > t_fim - total:
+                mx = x_fim - (t_fim - t) / INTERVALO * passo
+                rotulo = time.strftime('%H:%M:%S' if degrau < 60 else '%H:%M', time.localtime(t))
+                w = cr.text_extents(rotulo).x_advance
+                if 4 <= mx - w / 2 and mx + w / 2 <= largura - 4:
+                    cr.set_source_rgba(0.5, 0.5, 0.5, 0.18)
+                    cr.move_to(mx, altura - 16); cr.line_to(mx, altura - 12); cr.stroke()
+                    cr.set_source_rgba(0.5, 0.5, 0.5, 0.6)
+                    cr.move_to(mx - w / 2, altura - 3); cr.show_text(rotulo)
+                t -= degrau
 
         # marcas dos eventos (freio, pausas, alertas): traço vertical discreto e um ponto em cima
         t_fim = horas[-1] if horas else time.time()
@@ -1123,6 +1161,22 @@ def arredondado(cr, x, y, w, h, r):
     cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
     cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
     cr.close_path()
+
+
+class MarcasBarra(Gtk.DrawingArea):
+    """Tracinhos por cima da barra do herói: onde retoma (verde) e onde pausa (vermelho)."""
+
+    def __init__(self):
+        super().__init__(can_target=False)
+        self.marcas = ()
+        self.set_draw_func(self.desenhar)
+
+    def desenhar(self, area, cr, largura, altura):
+        for v, cor in self.marcas:
+            x = round((max(30, min(95, v)) - 30) / 65 * largura)
+            cr.set_source_rgba(*cor, 0.9)
+            arredondado(cr, x - 1, 0, 2.5, altura, 1.2)
+            cr.fill()
 
 
 class GraficoSemana(Gtk.DrawingArea):
@@ -1739,6 +1793,9 @@ class Janela(Adw.ApplicationWindow):
         Grafico.faixas = (lim['retoma'], lim['pausa'])
         self.grafico_j.linhas = (80, lim['limite'])
         self.lbl_limite_g.set_label(f'limite {lim["limite"]}°C')
+        self.marcas_barra.marcas = ((lim['retoma'], COR_FRIO), (lim['pausa'], COR_QUENTE))
+        self.marcas_barra.queue_draw()
+        self.barra.set_tooltip_text(f'A marca verde é onde retoma ({lim["retoma"]}°C) e a vermelha onde pausa ({lim["pausa"]}°C)')
         self.lbl_limites.set_label(f'Cores: verde abaixo de {lim["pausa"] - 8}°C, âmbar até {lim["pausa"] - 1}°C, '
                                    f'vermelho a partir de {lim["pausa"]}°C. A guarda da sessão do Claude tem limites próprios.')
         if hasattr(self, 'modo'):
@@ -1871,7 +1928,7 @@ class Janela(Adw.ApplicationWindow):
             nome = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_RIGHT, transition_duration=180,
                                 child=Gtk.Label(label=modo, margin_start=6))
             conteudo.append(nome)
-            b = Gtk.ToggleButton(child=conteudo, group=grupo, tooltip_text=modo)
+            b = Gtk.ToggleButton(child=conteudo, group=grupo, tooltip_text=f'{modo} (Ctrl+{MODOS.index(modo) + 1})')
             grupo = grupo or b
             b.connect('toggled', self.modo_escolhido, modo)
             caixa.append(b)
@@ -1922,7 +1979,10 @@ class Janela(Adw.ApplicationWindow):
         self.barra = Gtk.LevelBar(min_value=30, max_value=95)
         for nome in ('low', 'high', 'full'):
             self.barra.remove_offset_value(nome)
-        self.caixa_heroi.append(self.barra)
+        self.marcas_barra = MarcasBarra()
+        sobre = Gtk.Overlay(child=self.barra)
+        sobre.add_overlay(self.marcas_barra)
+        self.caixa_heroi.append(sobre)
 
         chips = Gtk.Box(spacing=8, homogeneous=True)
         for nome, attr in (('GPU', 'lbl_gpu'), ('NVMe', 'lbl_nvme'), ('RAM', 'lbl_ram'), ('frequência', 'lbl_freq')):
@@ -1964,7 +2024,7 @@ class Janela(Adw.ApplicationWindow):
 
     def pagina_normal(self):
         pagina = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        pagina.append(self.heroi())
+        pagina.append(Adw.Clamp(maximum_size=640, tightening_threshold=480, child=self.heroi()))
 
         conteudo = self.margens(margin_top=0, spacing=12)
         self.lista_cartoes, self.cartoes = conteudo, {}
@@ -2090,7 +2150,8 @@ class Janela(Adw.ApplicationWindow):
         self.cartoes['bateria']['caixa'].set_visible(_BAT is not None)
         self.aplicar_ordem()
 
-        pagina.append(Gtk.ScrolledWindow(child=conteudo, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER))
+        coluna = Adw.Clamp(maximum_size=640, tightening_threshold=480, child=conteudo)
+        pagina.append(Gtk.ScrolledWindow(child=coluna, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER))
         return pagina
 
     def pagina_grafico(self):
@@ -2318,6 +2379,9 @@ class Janela(Adw.ApplicationWindow):
 
         self.lista_logs = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         self.lista_logs.add_css_class('boxed-list')
+        self.lista_logs.set_header_func(self.cabecalho_dia)
+        self.lista_logs.connect('row-activated', lambda _l, linha: getattr(linha.get_child(), 'original', None)
+                                and linha.get_child().original.set_reveal_child(not linha.get_child().original.get_reveal_child()))
         vazio = self.rotulo('Nada importante por aqui', 'suave')
         vazio.set_margin_top(18)
         vazio.set_margin_bottom(18)
@@ -2327,7 +2391,18 @@ class Janela(Adw.ApplicationWindow):
         self.lbl_logs = self.rotulo('', 'suave')
         conteudo.append(self.lbl_logs)
         self.logs, self.logs_mostrados = [], []
-        return conteudo
+        return Adw.Clamp(maximum_size=760, tightening_threshold=560, child=conteudo)
+
+    @staticmethod
+    def cabecalho_dia(linha, antes):
+        """Separa a lista por dia: Hoje, Ontem, 01/12..."""
+        dia = getattr(linha.get_child(), 'dia', None)
+        if not dia or (antes is not None and getattr(antes.get_child(), 'dia', None) == dia):
+            linha.set_header(None)
+            return
+        rotulo = Gtk.Label(label=dia.upper(), xalign=0)
+        rotulo.add_css_class('dia-logs')
+        linha.set_header(rotulo)
 
     def periodo_mudou(self, *_):
         self.config['periodo_logs'] = list(PERIODOS)[self.periodo_logs.get_selected()]
@@ -2383,20 +2458,27 @@ class Janela(Adw.ApplicationWindow):
             if termo and termo not in f'{e["texto"]} {e["original"]} {e["categoria"]}'.lower():
                 continue
             self.logs_mostrados.append(e)
+            caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            caixa.dia = quando(e['ultima']).rsplit(' ', 1)[0] or 'sem data'
+            caixa.set_tooltip_text('Clique para ver a mensagem original')
             linha = Gtk.Box(spacing=10)
             linha.add_css_class('log-linha')
             linha.append(Gtk.Image.new_from_icon_name(e['icone']))
             textos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
-            titulo = Gtk.Label(label=e['texto'], xalign=0, wrap=True)
-            titulo.set_tooltip_text(e['original'])
-            textos.append(titulo)
+            textos.append(Gtk.Label(label=e['texto'], xalign=0, wrap=True))
             vezes = f'  ·  {e["vezes"]}×' if e['vezes'] > 1 else ''
-            textos.append(self.rotulo(f'{quando(e["ultima"])}{vezes}', 'suave'))
+            textos.append(self.rotulo(f'{time.strftime("%H:%M", time.localtime(e["ultima"]))}{vezes}', 'suave'))
             linha.append(textos)
             categoria = Gtk.Label(label=e['categoria'], valign=Gtk.Align.CENTER)
             categoria.add_css_class('log-categoria')
             linha.append(categoria)
-            self.lista_logs.append(linha)
+            caixa.append(linha)
+            original = Gtk.Label(label=e['original'], xalign=0, wrap=True, selectable=True,
+                                 wrap_mode=Pango.WrapMode.WORD_CHAR, margin_start=30, margin_end=4, margin_bottom=8)
+            original.add_css_class('original')
+            caixa.original = Gtk.Revealer(child=original, transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
+            caixa.append(caixa.original)
+            self.lista_logs.append(caixa)
             mostrados += 1
         self.lbl_logs.set_label(f'{mostrados} relevante{"s" if mostrados != 1 else ""} · '
                                 f'{getattr(self, "escondidos", 0)} avisos técnicos escondidos')
@@ -2481,9 +2563,25 @@ class Janela(Adw.ApplicationWindow):
             'bateria': (f'{b["carga"]}% · ' + (f'{b["watts"]:.1f} W'.replace('.', ',') + f' · {FAIXAS_W[faixa_w(b["watts"])][1]}'
                                                 if b['status'] == 'Discharging' else 'na tomada')) if b else '',
         }
+        pausa = self.lim['pausa']
+
+        def aviso(t):   # só pinta o que pede atenção; o normal fica discreto
+            c = classe(t, pausa) if t is not None else 'frio'
+            return None if c == 'frio' else c
+        semana = [x[1] for x in self.grafico_semana.dias if x[1] is not None]
+        cores = {
+            'hoje': aviso(d['pico']),
+            'semana': aviso(max(semana, default=None)),
+            'grafico': aviso(max(janela, default=None)),
+            'guarda': 'morno' if ligada and n else None,
+            'processos': 'morno' if topo and self.varreu and topo[0].cpu >= LOOP_CPU else None,
+            'bateria': (('quente' if b['carga'] <= BAT_AVISOS[-1] else 'morno' if faixa_w(b['watts']) >= 3 else None)
+                        if b and b['status'] == 'Discharging' else None),
+        }
         for chave, texto in textos.items():
             if not self.aberto(chave):
                 self.cartoes[chave]['resumo'].set_label(texto)
+                self.pintar(self.cartoes[chave]['resumo'], ('morno', 'quente'), cores.get(chave))
 
     def atualizar_bateria(self):
         b = bateria()
@@ -3217,6 +3315,9 @@ class Janela(Adw.ApplicationWindow):
         for caixa in (self.caixa_heroi, self.heroi_j):
             self.pintar(caixa, ('frio-fundo', 'morno-fundo', 'quente-fundo'), f'{estado}-fundo')
         self.mostrar_temperatura(cpu)
+        titulo = f'{cpu}°C · {NOME}' if cpu is not None else NOME   # aparece no Alt+Tab
+        if self.get_title() != titulo:
+            self.set_title(titulo)
         rosto, motivo = self.humor(cpu)
         for lbl in (self.lbl_humor, self.lbl_humor_g, self.lbl_humor_j):
             lbl.set_label(rosto)
@@ -3300,6 +3401,14 @@ class Janela(Adw.ApplicationWindow):
             self.lbl_nvme.set_label(f'{self.nvme}°C' if self.nvme is not None else '--')
             self.pintar(self.lbl_nvme, ('morno', 'quente'), self.cor_componente(self.nvme, 'nvme'))
             self.lbl_ram.set_label(ram_txt)
+            total, uso = _mem
+            dicas = {self.lbl_gpu: f'GPU · aviso a partir de {self.lim["gpu"]}°C por 30 s (ajuste em ⚙)',
+                     self.lbl_nvme: f'SSD (NVMe) · aviso a partir de {self.lim["nvme"]}°C por 30 s (ajuste em ⚙)',
+                     self.lbl_ram: (f'{uso / 1048576:.1f} de {total / 1048576:.1f} GiB em uso · aviso com menos de '
+                                    f'{self.lim["memoria"]}% livre').replace('.', ',')}
+            for lbl, dica in dicas.items():
+                if lbl.get_parent().get_tooltip_text() != dica:
+                    lbl.get_parent().set_tooltip_text(dica)
             media_mhz, topo_mhz = frequencia()
             self.chip_freq.set_visible(media_mhz is not None)
             if media_mhz:
