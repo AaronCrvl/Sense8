@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Sense8
+GenericName=Monitor de temperatura e bateria
+Comment=Temperatura, bateria e logs importantes do sistema, com contramedidas contra calor
+Exec=python3 @PASTA@/monitor.py
+Icon=io.github.aaroncrvl.MonitorTemperatura
+Terminal=false
+Categories=System;Monitor;
+Keywords=temperatura;cpu;sensor;calor;bateria;logs;sense8;
+StartupWMClass=io.github.aaroncrvl.MonitorTemperatura
+StartupNotify=true
