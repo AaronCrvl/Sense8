@@ -14,6 +14,18 @@ Também foi um projeto de aprendizado. Sou dev C#/.NET, e aqui quis explorar o d
 
 O plano de desenvolvimento, dividido em uma semana, está em [docs/plano.md](docs/plano.md).
 
+## Como eu construí
+
+Conduzi o Sense8 em pair programming com IA: eu defini o problema, as restrições e a direção; a IA escreveu sob essas regras; e eu revisei, medi e testei cada etapa. Os comandos que dei, etapa por etapa, e o passo a passo para montar o app do zero estão em **[CONSTRUCAO.md](CONSTRUCAO.md)**.
+
+Resumo do caminho:
+
+1. **Origem:** monitorar a temperatura enquanto eu jogava virou um script, e o script virou o Monitor.
+2. **Uso diário:** interface aconchegante com a temperatura fixa no topo, temas, cartão Hoje e indicador na barra.
+3. **Energia:** modos do TLP, freio de CPU em degraus com um ajudante root mínimo e o nome Sense8.
+4. **Maturidade:** histórico da semana, avisos, contramedidas adaptativas e proteção da janela em foco.
+5. **Projeto:** documentação, testes, instalador e histórico do git.
+
 ## Prints
 
 | Normal | Gráfico | Jogo |
