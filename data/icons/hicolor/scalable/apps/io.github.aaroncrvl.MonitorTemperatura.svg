@@ -5,18 +5,23 @@
       <stop offset="0.6" stop-color="#0e0e0e"/>
       <stop offset="1" stop-color="#000"/>
     </radialGradient>
+    <!-- a cor do "8" vai de frio (em cima) a quente (embaixo): é um termômetro -->
+    <linearGradient id="calor" x1="0" y1="24" x2="0" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4fd8ff"/>
+      <stop offset="0.45" stop-color="#ffd23f"/>
+      <stop offset="1" stop-color="#ff4b2b"/>
+    </linearGradient>
     <filter id="brilho" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="3.2"/>
+      <feGaussianBlur stdDeviation="3.6"/>
     </filter>
   </defs>
   <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#fundo)"/>
   <rect x="8.75" y="8.75" width="110.5" height="110.5" rx="27.25" fill="none" stroke="#fff" stroke-opacity="0.14" stroke-width="1.5"/>
-  <!-- o "8": anel de cima inteiro, anel de baixo é um mostrador com ponteiro -->
-  <g id="oito" fill="none" stroke="#fff" stroke-linecap="round">
+  <g id="oito" fill="none" stroke="url(#calor)" stroke-linecap="round">
     <circle cx="64" cy="42" r="15.5" stroke-width="9"/>
     <path d="M48.4 98.6 A23 23 0 1 1 79.6 98.6" stroke-width="9"/>
     <line x1="64" y1="80" x2="76" y2="70" stroke-width="5"/>
   </g>
-  <use href="#oito" filter="url(#brilho)" opacity="0.45"/>
+  <use href="#oito" filter="url(#brilho)" opacity="0.55"/>
   <circle cx="64" cy="80" r="5" fill="#fff"/>
 </svg>

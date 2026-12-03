@@ -1039,6 +1039,14 @@ def salvar_config(config):
         json.dump(config, f, ensure_ascii=False, indent=2)
 
 
+def com_icone(titulo_, tamanho=22):
+    """O ícone do app ao lado do título no cabeçalho: cada app com a sua cara."""
+    caixa = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+    caixa.append(Gtk.Image(icon_name=APP_ID, pixel_size=tamanho))
+    caixa.append(titulo_)
+    return caixa
+
+
 class Grafico(Gtk.DrawingArea):
     cor = (0.89, 0.55, 0.35)
     faixas = (RETOMA, PAUSA)   # a linha muda de cor: fresca até 'retoma', destaque no meio, vermelha passando de 'pausa'
@@ -1545,7 +1553,7 @@ class Janela(Adw.ApplicationWindow):
         self.titulo.add_named(self.lbl_saudacao, 'saudacao')
         self.titulo.add_named(self.seletor(), 'seletor')
         self.titulo.set_visible_child_name('seletor')
-        cabecalho.set_title_widget(self.titulo)
+        cabecalho.set_title_widget(com_icone(self.titulo))
         self.btn_organizar = Gtk.ToggleButton(icon_name='view-list-bullet-symbolic',
                                               tooltip_text='Organizar cartões: mover, arrastar, minimizar e esconder')
         self.btn_organizar.connect('toggled', self.organizar)
