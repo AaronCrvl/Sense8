@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Sense8: temperatura da CPU, GPU e NVMe, bateria e logs relevantes do sistema, com modos
 (Normal, Gráfico, Jogo, Logs) e contramedidas automáticas contra calor e falta de memória."""
+import datetime
 import json
 import re
 import math
@@ -34,6 +35,7 @@ CONFIG = os.path.expanduser('~/.config/monitor-temperatura/config.json')
 HIST = os.path.expanduser('~/.local/state/monitor-temperatura/historico.json')
 HOJE = os.path.expanduser('~/.local/state/monitor-temperatura/hoje.json')
 AGORA = os.path.expanduser('~/.local/state/monitor-temperatura/agora.json')   # lido pelo indicador da barra
+SEMANA = os.path.expanduser('~/.local/state/monitor-temperatura/semana.json')   # resumo dos últimos 7 dias
 BANDEJA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'bandeja.py')
 AUTOSTART = os.path.expanduser('~/.config/autostart/io.github.aaroncrvl.MonitorTemperatura.desktop')
 INTERVALO = 3          # segundos
@@ -44,7 +46,7 @@ MODOS = ['Normal', 'Gráfico', 'Jogo', 'Logs']
 ICONES_MODO = {'Normal': 'view-grid-symbolic', 'Gráfico': 'x-office-presentation-symbolic',
                'Jogo': 'applications-games-symbolic', 'Logs': 'io.github.aaroncrvl.Sense8-logs-symbolic'}
 ICONE_SONECA = 'io.github.aaroncrvl.Sense8-soneca-symbolic'
-CARTOES = ['hoje', 'bateria', 'grafico', 'guarda', 'eventos', 'processos']   # ordem padrão dos cartões do modo Normal
+CARTOES = ['hoje', 'semana', 'bateria', 'grafico', 'guarda', 'eventos', 'processos']   # ordem padrão dos cartões do modo Normal
 TEMAS = {'sistema': ('Seguir o sistema', Adw.ColorScheme.DEFAULT), 'claro': ('Claro', Adw.ColorScheme.FORCE_LIGHT),
          'escuro': ('Escuro', Adw.ColorScheme.FORCE_DARK)}
 DESTAQUES = {'pessego': ('Pêssego', '#e38c59'), 'salvia': ('Sálvia', '#4fae8a'),
@@ -55,7 +57,9 @@ ATALHOS = [
     ('Gráfico e Jogo', [('win.congelar', '<Ctrl>p', 'Congelar / soltar o gráfico'),
                         ('win.salvar_grafico', '<Ctrl>s', 'Salvar o gráfico como imagem'),
                         ('win.mini', '<Ctrl>m', 'Modo mini, sempre no topo (Jogo)'),
+                        ('win.exportar', '<Ctrl><Shift>e', 'Exportar os últimos 15 min (CSV)'),
                         ('win.nova_sessao', '<Ctrl>n', 'Nova sessão de jogo')]),
+    ('Logs', [('win.buscar', '<Ctrl>f', 'Buscar nos logs'), ('win.copiar_logs', '<Ctrl><Shift>c', 'Copiar os logs mostrados')]),
     ('Cartões e limites', [('win.organizar', '<Ctrl>o', 'Organizar cartões'), ('win.limites', '<Ctrl>comma', 'Ajustar limites'),
                            ('win.expandir', '<Ctrl>e', 'Abrir / recolher todos os cartões')]),
     ('Contramedidas', [('win.soneca(30)', '<Ctrl><Shift>s', 'Soneca de 30 min'),
@@ -66,6 +70,10 @@ ATALHOS = [
 JANELAS = {1: '1 min', 5: '5 min', 15: '15 min'}
 TAMANHOS = {'Normal': (420, 760), 'Gráfico': (820, 600), 'Jogo': (400, 700), 'Logs': (560, 680)}
 ESTADO_DISTRACOES = os.path.expanduser('~/.local/state/monitor-temperatura/distracoes.json')
+ESTADO_TRAVADOS = os.path.expanduser('~/.local/state/monitor-temperatura/travados.json')
+DIAS = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom']
+LOOP_CPU, LOOP_MIN = 90, 5         # % de um núcleo por minutos seguidos: cara de app travado em loop
+BAT_AVISOS, BAT_CHEIA = (10, 20), 80   # % na bateria que avisam; carregando, parar em 80% poupa a bateria
 SOM_CALOR = '/usr/share/sounds/freedesktop/stereo/dialog-warning.oga'
 COR_FRIO, COR_QUENTE, COR_GPU = (0.31, 0.68, 0.54), (0.86, 0.36, 0.31), (0.47, 0.62, 0.95)
 # cor das marcas de evento no gráfico, pela palavra que aparece na linha do log
@@ -108,6 +116,8 @@ LIMITES = {
     'pausa': (PAUSA, 60, 99, 'Pausar a partir de', f'°C por {SEGUNDOS}s seguidos'),
     'retoma': (RETOMA, 50, 95, 'Retomar abaixo de', f'°C por {SEGUNDOS}s seguidos'),
     'memoria': (MEM_MIN, 5, 30, 'Aviso de memória', '% livre por 15s'),
+    'gpu': (90, 60, 105, 'Aviso da GPU', '°C por 30s seguidos'),
+    'nvme': (70, 50, 85, 'Aviso do SSD (NVMe)', '°C por 30s seguidos'),
 }
 CPU_MIN = 5.0                      # não adianta pausar quem quase não usa CPU
 
@@ -180,6 +190,8 @@ levelbar.fina trough { min-height: 6px; }
 .humor-jogo { font-size: 40px; }
 .saudacao { font-weight: 700; font-size: 14px; }
 .tendencia { font-size: 12px; font-weight: 700; opacity: 0.75; }
+.escudo { opacity: 0.35; min-height: 22px; min-width: 22px; padding: 0; }
+.escudo.ligado { opacity: 1; color: DESTAQUE; }
 .clicavel:hover { background-color: alpha(currentColor, 0.03); border-radius: 12px; }
 levelbar.frio block.filled { background-color: #4fae8a; }
 levelbar.morno block.filled { background-color: #d9933f; }
@@ -234,10 +246,16 @@ _AC = next((f'/sys/class/power_supply/{d}' for d in sorted(os.listdir('/sys/clas
             if _ler(f'/sys/class/power_supply/{d}/type') == 'Mains'), None) if _BAT else None
 
 
+_bat_cache = [0.0, None]
+
+
 def bateria():
-    """Carga, consumo, tempo restante e saúde lidos do /sys; None sem bateria."""
+    """Carga, consumo, tempo restante e saúde lidos do /sys; None sem bateria.
+    Guardada por 1 s: várias partes da tela pedem a mesma coisa no mesmo ciclo."""
     if not _BAT:
         return None
+    if time.monotonic() - _bat_cache[0] < 1:
+        return _bat_cache[1]
     num = lambda nome: int(_ler(f'{_BAT}/{nome}', '0') or 0)   # noqa: E731
     agora, cheia, projeto, potencia = num('energy_now'), num('energy_full'), num('energy_full_design'), num('power_now')
     status = _ler(f'{_BAT}/status', 'Unknown')
@@ -246,9 +264,11 @@ def bateria():
         restante = agora / potencia * 3600
     elif potencia > 0 and status == 'Charging':
         restante = (cheia - agora) / potencia * 3600
-    return {'carga': num('capacity'), 'status': status, 'watts': round(potencia / 1e6, 1),
-            'restante': int(restante) if restante else None, 'saude': round(cheia / projeto * 100) if projeto else None,
-            'ciclos': num('cycle_count'), 'cheia_wh': round(cheia / 1e6, 1), 'tomada': _ler(f'{_AC}/online') == '1' if _AC else status != 'Discharging'}
+    dados = {'carga': num('capacity'), 'status': status, 'watts': round(potencia / 1e6, 1),
+             'restante': int(restante) if restante else None, 'saude': round(cheia / projeto * 100) if projeto else None,
+             'ciclos': num('cycle_count'), 'cheia_wh': round(cheia / 1e6, 1), 'tomada': _ler(f'{_AC}/online') == '1' if _AC else status != 'Discharging'}
+    _bat_cache[:] = [time.monotonic(), dados]
+    return dados
 
 
 # region Energia
@@ -273,6 +293,16 @@ def cpu_agora():
     base = '/sys/devices/system/cpu/cpu0/cpufreq'
     return (_ler(f'{base}/energy_performance_preference', ''), int(_ler(f'{base}/scaling_max_freq', '0') or 0) // 1000,
             int(_ler(f'{base}/cpuinfo_max_freq', '0') or 0) // 1000)
+
+
+_FREQS = sorted(f'/sys/devices/system/cpu/{d}/cpufreq/scaling_cur_freq' for d in os.listdir('/sys/devices/system/cpu')
+                if re.fullmatch(r'cpu\d+', d)) if os.path.isdir('/sys/devices/system/cpu') else []
+
+
+def frequencia():
+    """(MHz médio, MHz do núcleo mais rápido) agora; (None, None) sem cpufreq."""
+    mhz = [int(v) // 1000 for v in (_ler(c) for c in _FREQS) if v and v.isdigit()]
+    return (sum(mhz) // len(mhz), max(mhz)) if mhz else (None, None)
 
 
 def gpu_agora():
@@ -447,16 +477,23 @@ def aplicar_tema(tema, destaque):
 class Diario:
     """Resumo do dia (pico, média, tempo quente, pausas); sobrevive ao reinício do app."""
 
-    def __init__(self, arquivo=None):
-        self.arquivo = arquivo
+    def __init__(self, arquivo=None, semana=None):
+        self.arquivo, self.semana, self.arquivados = arquivo, semana, 0
         self.dados = self.vazio()
         try:
             with open(arquivo) as f:
                 salvo = json.load(f)
             if salvo.get('data') == self.dados['data']:
                 self.dados.update(salvo)
+            else:   # o app ficou fechado na virada do dia: o dia de antes vai para a semana
+                self.arquivar(salvo)
         except (OSError, ValueError, TypeError, AttributeError):
             pass
+
+    def arquivar(self, dados):
+        if self.semana:
+            arquivar_dia(dados, self.semana)
+            self.arquivados += 1
 
     @staticmethod
     def vazio():
@@ -465,6 +502,7 @@ class Diario:
 
     def amostra(self, temp, pausa, segundos=INTERVALO):
         if self.dados['data'] != time.strftime('%Y-%m-%d'):
+            self.arquivar(self.dados)
             self.dados = self.vazio()
         if temp is None:
             return
@@ -487,6 +525,27 @@ class Diario:
             os.makedirs(os.path.dirname(self.arquivo), exist_ok=True)
             with open(self.arquivo, 'w') as f:
                 json.dump(self.dados, f)
+
+
+def ler_semana(arquivo=None):
+    try:
+        with open(arquivo or SEMANA) as f:
+            return [d for d in json.load(f) if isinstance(d, dict) and 'data' in d]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def arquivar_dia(dados, arquivo=None):
+    """Guarda o resumo de um dia que acabou; ficam só os últimos 7."""
+    if not dados or not dados.get('n'):
+        return
+    arquivo = arquivo or SEMANA
+    dia = {'data': dados['data'], 'pico': dados['pico'], 'media': round(dados['soma'] / dados['n']),
+           'acima80': dados['acima80'], 'pausas': dados['pausas']}
+    dias = sorted([d for d in ler_semana(arquivo) if d['data'] != dia['data']] + [dia], key=lambda d: d['data'])[-7:]
+    os.makedirs(os.path.dirname(arquivo), exist_ok=True)
+    with open(arquivo, 'w') as f:
+        json.dump(dias, f)
 
 
 def carregar_historico(arquivo=None):
@@ -693,17 +752,18 @@ def intocaveis(procs, protegido=None, eu=None):
     return fora
 
 
-def candidatos(procs, protegido=None, eu=None, uid=UID):
+def candidatos(procs, protegido=None, eu=None, uid=UID, nunca=()):
+    """Quem pode ser pausado; `nunca` são os nomes que o usuário marcou com o escudo."""
     fora = intocaveis(procs, protegido, eu)
     nome_jogo = procs[protegido].nome if protegido in procs else None
     return [p for p in procs.values()
             if p.uid == uid and p.cmd and p.estado not in 'TtZX' and p.pid not in fora
-            and p.nome != nome_jogo and not de_sessao(p)]
+            and p.nome != nome_jogo and p.nome not in nunca and not de_sessao(p)]
 
 
-def escolher_alvo(procs, protegido=None, eu=None, uid=UID, minimo=CPU_MIN):
+def escolher_alvo(procs, protegido=None, eu=None, uid=UID, minimo=CPU_MIN, nunca=()):
     """O processo mais pesado em CPU que pode ser pausado, ou None."""
-    lista = [p for p in candidatos(procs, protegido, eu, uid) if p.cpu >= minimo]
+    lista = [p for p in candidatos(procs, protegido, eu, uid, nunca) if p.cpu >= minimo]
     return max(lista, key=lambda p: p.cpu, default=None)
 
 
@@ -767,6 +827,7 @@ class Contramedidas:
         self.quente = Sustentado(lambda t: t >= pausa, segundos)
         self.frio = Sustentado(lambda t: t <= retoma, segundos)
         self.pausados = {}   # pid -> (nome, inicio)
+        self.nunca = frozenset()
 
     def ajustar(self, pausa, retoma):
         self.quente.condicao = lambda t: t >= pausa
@@ -818,7 +879,7 @@ class Contramedidas:
         quente, frio = self.quente.alimentar(temp, agora), self.frio.alimentar(temp, agora)
         eventos = []
         if quente and pausar_ok and len(self.pausados) < self.maximo:
-            alvo = escolher_alvo(procs, protegido, eu)
+            alvo = escolher_alvo(procs, protegido, eu, nunca=self.nunca)
             if alvo and self.pausar(alvo):
                 eventos.append(('pausou', alvo.pid, alvo.nome))
                 self.quente.zerar()   # o próximo só depois de mais 10s de calor
@@ -854,7 +915,8 @@ def ler_config():
               'segundo_plano': True, 'avisou_segundo_plano': False, 'bandeja': True,
               'animacoes': 'completas', 'transicao': 'deslizar', 'periodo_logs': 'Desde que ligou',
               'energia': False, 'perfil': 'auto', 'detalhes_heroi': False,
-              'grafico_gpu': True, 'grafico_eventos': True, 'turbo_jogo': False, 'som_jogo': True, 'tamanhos': {}}
+              'grafico_gpu': True, 'grafico_eventos': True, 'turbo_jogo': False, 'som_jogo': True, 'tamanhos': {},
+              'nunca_pausar': [], 'aviso_bateria': True, 'aviso_componentes': True, 'aviso_loop': True}
     try:
         with open(CONFIG) as f:
             padrao.update(json.load(f))
@@ -1053,6 +1115,73 @@ class Grafico(Gtk.DrawingArea):
         cr.show_text(texto)
 
 
+def arredondado(cr, x, y, w, h, r):
+    r = max(0, min(r, w / 2, h / 2))
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+    cr.close_path()
+
+
+class GraficoSemana(Gtk.DrawingArea):
+    """Uma barra por dia: a altura é o pico, a parte cheia de dentro é a média. Hoje é a última."""
+
+    def __init__(self):
+        super().__init__(has_tooltip=True)
+        self.dias = []   # [(dia, pico, média, dica)], do mais antigo até hoje; pico None = sem dados
+        self.set_content_height(110)
+        self.set_draw_func(self.desenhar)
+        self.connect('query-tooltip', self.dica)
+
+    def dica(self, _w, x, _y, _teclado, tooltip):
+        if not self.dias:
+            return False
+        i = max(0, min(len(self.dias) - 1, int(x / (self.get_width() / len(self.dias)))))
+        tooltip.set_text(self.dias[i][3])
+        return True
+
+    def desenhar(self, area, cr, largura, altura):
+        if not self.dias:
+            return
+        n, base, topo = len(self.dias), altura - 18, 16   # espaço do dia embaixo e do número em cima
+        coluna = largura / n
+        w = min(28, coluna * 0.55)
+        texto = self.get_color() if hasattr(self, 'get_color') else self.get_style_context().get_color()
+
+        def y(v):
+            return base - (max(30, min(95, v)) - 30) / 65 * (base - topo)
+
+        cr.select_font_face('Cantarell', 0, 0)
+        cr.set_font_size(10)
+        retoma, pausa = Grafico.faixas
+        for i, (dia, pico, media, _) in enumerate(self.dias):
+            cx, hoje = coluna * (i + 0.5), i == n - 1
+            cr.set_source_rgba(texto.red, texto.green, texto.blue, 0.9 if hoje else 0.55)
+            ext = cr.text_extents(dia)
+            cr.move_to(cx - ext.width / 2 - ext.x_bearing, altura - 4)
+            cr.show_text(dia)
+            if pico is None:
+                cr.set_source_rgba(0.5, 0.5, 0.5, 0.18)
+                arredondado(cr, cx - w / 2, base - 3, w, 3, 1.5)
+                cr.fill()
+                continue
+            cor = COR_QUENTE if pico >= pausa else Grafico.cor if pico > retoma else COR_FRIO
+            arredondado(cr, cx - w / 2, y(pico), w, base - y(pico), 7)
+            cr.set_source_rgba(*cor, 0.45 if hoje else 0.28)
+            cr.fill()
+            if media is not None:
+                arredondado(cr, cx - w / 2 + 3, y(media), w - 6, base - y(media), 5)
+                cr.set_source_rgba(*cor, 1 if hoje else 0.8)
+                cr.fill()
+            valor = f'{pico}°'
+            ext = cr.text_extents(valor)
+            cr.set_source_rgba(texto.red, texto.green, texto.blue, 0.9 if hoje else 0.6)
+            cr.move_to(cx - ext.width / 2 - ext.x_bearing, y(pico) - 4)
+            cr.show_text(valor)
+
+
 class Janela(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title=NOME, icon_name=APP_ID)
@@ -1072,7 +1201,8 @@ class Janela(Adw.ApplicationWindow):
         self.energia_aplicada, self.tomada_antes, self.ultimo_tick = None, None, time.monotonic()
         self.mostrado = None          # número que está na tela (para a contagem animada)
         self.animando = 0
-        self.diario, self.ticks = Diario(HOJE), 0
+        self.diario, self.ticks = Diario(HOJE, SEMANA), 0
+        self.semana_lida, self.semana = None, {}
         self.soneca_ate, self.soneca_hora = None, ''
         self.saindo, self.segurando = False, False
         aplicar_tema(self.config['tema'], self.config['destaque'])
@@ -1081,14 +1211,23 @@ class Janela(Adw.ApplicationWindow):
         self.contra = Contramedidas(arquivo=ESTADO)
         # distrações pausadas à mão no modo Jogo: guardadas à parte, o resfriamento não as retoma sozinho
         self.distracoes = Contramedidas(arquivo=ESTADO_DISTRACOES, maximo=6)
+        # apps travados em loop pausados pela notificação: só voltam à mão (ou quando o app fecha)
+        self.travados = Contramedidas(arquivo=ESTADO_TRAVADOS, maximo=6)
+        self.contra.nunca = frozenset(self.config['nunca_pausar'])
+        self.leitor_loop, self.em_loop = LeitorProcs(), {}
+        self.bat_avisos, self.bat_antes = set(), None
+        self.comp_quente = {c: Sustentado(lambda t, c=c: t >= self.lim[c], 30) for c in ('gpu', 'nvme')}
+        self.avisou_comp = set()
         self.gpus = deque(maxlen=HISTORICO)
-        self.sessao, self.mini, self.avisou_som, self.ultima_imagem = None, False, False, None
+        self.sessao, self.mini, self.avisou_som, self.ultimo_arquivo = None, False, False, None
         self.linhas_distracao, self.chave_distracoes = [], None
         self.lim = self.config['limites']
         self.mem_baixa = Sustentado(lambda livre: livre < MEM_MIN, MEM_SEGUNDOS)
         self.avisou_memoria, self.alvo_memoria = False, None
         self.protegido, self.jogo_auto, self.jogo_real, self.tentativas = None, True, False, 0
         self.opcoes_jogo, self.mexendo, self.ultimos_pausados = [None], False, None
+        for pid, nome in retomar_esquecidos(ESTADO_TRAVADOS):
+            registrar(f'retomou {nome} (pid {pid}), pausado por loop da última vez')
         for pid, nome in retomar_esquecidos(ESTADO_DISTRACOES):
             registrar(f'retomou {nome} (pid {pid}), uma distração que ficou pausada')
         for pid, nome in retomar_esquecidos():
@@ -1281,6 +1420,11 @@ class Janela(Adw.ApplicationWindow):
         aparencia = Gio.Menu()
         aparencia.append_submenu('Animações', animacoes)
         menu.append_section(None, aparencia)
+        avisos = Gio.Menu()
+        avisos.append('Bateria baixa e carga em 80%', 'win.aviso_bateria')
+        avisos.append('GPU e SSD quentes', 'win.aviso_componentes')
+        avisos.append('Apps travados em loop', 'win.aviso_loop')
+        menu.append_section('Avisos', avisos)
         geral = Gio.Menu()
         geral.append('Mostrar na barra de tarefas', 'win.bandeja')
         geral.append('Continuar em segundo plano ao fechar', 'win.segundo_plano')
@@ -1311,10 +1455,14 @@ class Janela(Adw.ApplicationWindow):
         acao('congelar', lambda *_: self.modo == 'Gráfico' and self.btn_congelar.set_active(not self.btn_congelar.get_active()))
         acao('salvar_grafico', lambda *_: self.modo == 'Gráfico' and self.salvar_grafico())
         acao('abrir_imagem', self.abrir_imagem)
+        acao('exportar', lambda *_: self.modo == 'Gráfico' and self.exportar_csv())
+        acao('buscar', self.buscar_logs)
+        acao('copiar_logs', lambda *_: self.modo == 'Logs' and self.copiar_logs())
         acao('mini', lambda *_: self.modo == 'Jogo' and self.btn_mini.set_active(not self.btn_mini.get_active()))
         acao('nova_sessao', lambda *_: self.modo == 'Jogo' and self.nova_sessao(avisar=True))
         acao('soneca', lambda _a, v: self.soneca(v.get_int32()), 'i')
-        acao('retomar', lambda *_: self.retomar_tudo('pelo menu') or self.atualizar_telas())
+        acao('nunca', lambda _a, v: self.nunca_pausar(v.get_string()[1:], v.get_string()[0] == '+'), 's')
+        acao('retomar', lambda *_: self.retomar_tudo('pelo menu', travados=True) or self.atualizar_telas())
         acao('atalhos', lambda *_: self.janela_atalhos())
         acao('fechar', lambda *_: self.close())
         acao('sair', lambda *_: self.sair())
@@ -1325,6 +1473,13 @@ class Janela(Adw.ApplicationWindow):
         estado('bandeja', self.config['bandeja'], self.bandeja_mudou)
         estado('animacoes', self.config['animacoes'], self.animacoes_mudou)
         estado('transicao', self.config['transicao'], self.animacoes_mudou)
+        for nome in ('aviso_bateria', 'aviso_componentes', 'aviso_loop'):
+            estado(nome, self.config[nome], self.aviso_mudou)
+
+    def aviso_mudou(self, a, valor):
+        a.set_state(valor)
+        self.config[a.get_name()] = valor.get_boolean()
+        salvar_config(self.config)
 
     def tema_mudou(self, a, valor):
         a.set_state(valor)
@@ -1511,7 +1666,47 @@ class Janela(Adw.ApplicationWindow):
         padrao.add_css_class('flat')
         padrao.connect('clicked', self.limites_padrao)
         caixa.append(padrao)
+        caixa.append(Gtk.Separator())
+        caixa.append(self.rotulo('Nunca pausar', 'titulo'))
+        self.caixa_nunca = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        caixa.append(self.caixa_nunca)
+        self.preencher_nunca()
         return Gtk.Popover(child=caixa)
+
+    def preencher_nunca(self):
+        while (filho := self.caixa_nunca.get_first_child()):
+            self.caixa_nunca.remove(filho)
+        if not self.config['nunca_pausar']:
+            self.caixa_nunca.append(self.rotulo('Ninguém por enquanto. Use o escudo no cartão "Maior uso de CPU".', 'suave'))
+        for nome in sorted(self.config['nunca_pausar'], key=str.lower):
+            linha = Gtk.Box(spacing=8)
+            linha.append(Gtk.Image.new_from_icon_name('security-high-symbolic'))
+            linha.append(Gtk.Label(label=nome, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END))
+            tirar = Gtk.Button(icon_name='list-remove-symbolic', tooltip_text=f'Deixar {nome} ser pausado de novo')
+            tirar.add_css_class('flat')
+            tirar.add_css_class('circular')
+            tirar.connect('clicked', lambda _b, n=nome: self.nunca_pausar(n, False))
+            linha.append(tirar)
+            self.caixa_nunca.append(linha)
+
+    def nunca_pausar(self, nome, sim):
+        lista = self.config['nunca_pausar']
+        if sim and nome not in lista:
+            lista.append(nome)
+        elif not sim and nome in lista:
+            lista.remove(nome)
+        salvar_config(self.config)
+        self.contra.nunca = frozenset(lista)
+        if sim:   # se já estava pausado, volta agora
+            for pid, (n, _) in list(self.contra.pausados.items()):
+                if n == nome:
+                    self.contra.retomar(pid)
+                    registrar(f'retomou {nome} (pid {pid}): entrou no "nunca pausar"')
+        self.preencher_nunca()
+        self.avisar(f'{nome} nunca será pausado' if sim else f'{nome} pode voltar a ser pausado', 'Desfazer',
+                    f"win.nunca::{'-' if sim else '+'}{nome}")
+        if hasattr(self, 'modo'):
+            self.atualizar_telas()
 
     def limite_mudou(self, spin, chave):
         if self.mexendo:
@@ -1730,10 +1925,11 @@ class Janela(Adw.ApplicationWindow):
         self.caixa_heroi.append(self.barra)
 
         chips = Gtk.Box(spacing=8, homogeneous=True)
-        for nome, attr in (('GPU', 'lbl_gpu'), ('NVMe', 'lbl_nvme'), ('RAM', 'lbl_ram')):
+        for nome, attr in (('GPU', 'lbl_gpu'), ('NVMe', 'lbl_nvme'), ('RAM', 'lbl_ram'), ('frequência', 'lbl_freq')):
             caixa, valor = self.chip(nome)
             setattr(self, attr, valor)
             chips.append(caixa)
+        self.chip_freq = self.lbl_freq.get_parent()
         self.caixa_heroi.append(chips)
         return self.caixa_heroi
 
@@ -1810,10 +2006,14 @@ class Janela(Adw.ApplicationWindow):
                 barra.remove_offset_value(n)
             valor = Gtk.Label(xalign=1, width_chars=5)
             valor.add_css_class('hora')
-            for w in (nome, barra, valor):
+            escudo = Gtk.Button(icon_name='security-low-symbolic', valign=Gtk.Align.CENTER)
+            escudo.add_css_class('flat')
+            escudo.add_css_class('escudo')
+            escudo.connect('clicked', lambda b: self.nunca_pausar(b.nome, b.nome not in self.contra.nunca))
+            for w in (nome, barra, valor, escudo):
                 linha.append(w)
             processos.append(linha)
-            self.linhas_processos.append((linha, nome, barra, valor))
+            self.linhas_processos.append((linha, nome, barra, valor, escudo))
         bat = self.cartao_movel('bateria', 'Bateria', 'battery-good-symbolic')
         chips = Gtk.Box(spacing=8, homogeneous=True)
         self.chips_bat = {}
@@ -1876,6 +2076,14 @@ class Janela(Adw.ApplicationWindow):
         hoje.append(chips)
         self.lbl_hoje = self.rotulo('', 'suave')
         hoje.append(self.lbl_hoje)
+        self.lbl_ontem = self.rotulo('', 'suave')
+        hoje.append(self.lbl_ontem)
+
+        semana = self.cartao_movel('semana', 'Últimos 7 dias', 'x-office-calendar-symbolic')
+        self.grafico_semana = GraficoSemana()
+        semana.append(self.grafico_semana)
+        self.lbl_semana = self.rotulo('', 'suave')
+        semana.append(self.lbl_semana)
 
         for chave in CARTOES:
             conteudo.append(self.cartoes[chave]['caixa'])
@@ -1942,7 +2150,10 @@ class Janela(Adw.ApplicationWindow):
         self.btn_congelar.connect('toggled', self.congelar)
         salvar = Gtk.Button(icon_name='camera-photo-symbolic', tooltip_text='Salvar como imagem em Imagens/Sense8 (Ctrl+S)')
         salvar.connect('clicked', lambda *_: self.salvar_grafico())
-        for b in (self.btn_congelar, salvar):
+        exportar = Gtk.Button(icon_name='document-save-symbolic',
+                              tooltip_text='Exportar os últimos 15 min em CSV, em Documentos/Sense8 (Ctrl+Shift+E)')
+        exportar.connect('clicked', lambda *_: self.exportar_csv())
+        for b in (self.btn_congelar, salvar, exportar):
             b.add_css_class('flat')
             ferramentas.append(b)
         conteudo.append(ferramentas)
@@ -2092,10 +2303,14 @@ class Janela(Adw.ApplicationWindow):
         self.filtro_logs = Gtk.DropDown.new_from_strings(['Tudo'] + sorted({r[0] for r in REGRAS_LOG}))
         self.filtro_logs.connect('notify::selected', lambda *_: self.mostrar_logs())
         topo.append(self.filtro_logs)
-        espaco = Gtk.Box(hexpand=True)
-        topo.append(espaco)
+        self.busca_logs = Gtk.SearchEntry(hexpand=True, placeholder_text='Buscar (Ctrl+F)')
+        self.busca_logs.connect('search-changed', lambda *_: self.mostrar_logs())
+        topo.append(self.busca_logs)
         self.girando_logs = Gtk.Spinner()
         topo.append(self.girando_logs)
+        copiar = Gtk.Button(icon_name='edit-copy-symbolic', tooltip_text='Copiar os logs mostrados (Ctrl+Shift+C)')
+        copiar.connect('clicked', lambda *_: self.copiar_logs())
+        topo.append(copiar)
         recarregar = Gtk.Button(icon_name='view-refresh-symbolic', tooltip_text='Ler os logs de novo')
         recarregar.connect('clicked', lambda *_: self.carregar_logs())
         topo.append(recarregar)
@@ -2111,7 +2326,7 @@ class Janela(Adw.ApplicationWindow):
         conteudo.append(Gtk.ScrolledWindow(child=self.lista_logs, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER))
         self.lbl_logs = self.rotulo('', 'suave')
         conteudo.append(self.lbl_logs)
-        self.logs = []
+        self.logs, self.logs_mostrados = [], []
         return conteudo
 
     def periodo_mudou(self, *_):
@@ -2149,6 +2364,8 @@ class Janela(Adw.ApplicationWindow):
         while (filho := self.lista_logs.get_first_child()):
             self.lista_logs.remove(filho)
         filtro = self.filtro_logs.get_selected_item().get_string()
+        termo = self.busca_logs.get_text().strip().lower()
+        self.logs_mostrados = []
         if not getattr(self, 've_kernel', True):
             linha = Gtk.Box(spacing=10)
             linha.add_css_class('log-linha')
@@ -2163,6 +2380,9 @@ class Janela(Adw.ApplicationWindow):
         for e in self.logs:
             if filtro != 'Tudo' and e['categoria'] != filtro:
                 continue
+            if termo and termo not in f'{e["texto"]} {e["original"]} {e["categoria"]}'.lower():
+                continue
+            self.logs_mostrados.append(e)
             linha = Gtk.Box(spacing=10)
             linha.add_css_class('log-linha')
             linha.append(Gtk.Image.new_from_icon_name(e['icone']))
@@ -2181,12 +2401,78 @@ class Janela(Adw.ApplicationWindow):
         self.lbl_logs.set_label(f'{mostrados} relevante{"s" if mostrados != 1 else ""} · '
                                 f'{getattr(self, "escondidos", 0)} avisos técnicos escondidos')
 
+    def buscar_logs(self, *_):
+        if self.modo != 'Logs':
+            self.botoes_modo['Logs'].set_active(True)
+        self.busca_logs.grab_focus()
+
+    def copiar_logs(self):
+        """Copia o que está na lista (já filtrado), com a mensagem original de cada um: bom para colar num fórum."""
+        if not self.logs_mostrados:
+            self.avisar('Nada para copiar')
+            return
+        linhas = [f'Sense8 · logs relevantes ({self.config["periodo_logs"].lower()}) · {time.strftime("%d/%m/%Y %H:%M")}', '']
+        for e in self.logs_mostrados:
+            vezes = f' ({e["vezes"]}×)' if e['vezes'] > 1 else ''
+            linhas += [f'{quando(e["ultima"])}  [{e["categoria"]}] {e["texto"]}{vezes}', f'    {e["original"]}']
+        self.get_clipboard().set_content(Gdk.ContentProvider.new_for_value('\n'.join(linhas)))
+        n = len(self.logs_mostrados)
+        self.avisar(f'{n} log{"s" if n != 1 else ""} copiado{"s" if n != 1 else ""}')
+
+    def dias_semana(self):
+        """Os últimos 7 dias (6 guardados + hoje) para o cartão Semana: [(dia, pico, média, dica)]."""
+        if self.semana_lida != self.diario.arquivados:
+            self.semana_lida, self.semana = self.diario.arquivados, {d['data']: d for d in ler_semana()}
+        guardados = dict(self.semana)
+        d = self.diario.dados
+        if d['n']:
+            guardados[d['data']] = {'pico': d['pico'], 'media': self.diario.media(), 'acima80': d['acima80'],
+                                    'pausas': d['pausas']}
+        hoje, dias = datetime.date.today(), []
+        for i in range(6, -1, -1):
+            data = hoje - datetime.timedelta(days=i)
+            g = guardados.get(data.isoformat())
+            nome = 'hoje' if i == 0 else DIAS[data.weekday()]
+            if g and g.get('pico') is not None:
+                pausas = f' · {g["pausas"]} pausa{"s" if g["pausas"] != 1 else ""}' if g.get('pausas') else ''
+                dica = (f'{nome} {data:%d/%m}: pico {g["pico"]}° · média {g["media"]}° · '
+                        f'≥80°C por {duracao(g.get("acima80", 0))}{pausas}')
+                dias.append((nome, g['pico'], g['media'], dica))
+            else:
+                dias.append((nome, None, None, f'{nome} {data:%d/%m}: sem dados (o {NOME} estava fechado)'))
+        return dias
+
+    def atualizar_semana(self):
+        dias = self.dias_semana()
+        if dias != self.grafico_semana.dias:
+            self.grafico_semana.dias = dias
+            self.grafico_semana.queue_draw()
+        com_dados = [x for x in dias if x[1] is not None]
+        ontem = dias[-2]
+        texto = ''
+        if len(com_dados) > 1:
+            quente = max(com_dados, key=lambda x: x[1])
+            media = round(sum(x[2] for x in com_dados) / len(com_dados))
+            texto = f'Média da semana {media}° · dia mais quente: {quente[0]} ({quente[1]}°)'
+        self.lbl_semana.set_label(texto or 'Cada dia entra aqui quando vira a meia-noite.')
+        # hoje x ontem
+        hoje = dias[-1]
+        if hoje[1] is not None and ontem[1] is not None:
+            def diferenca(a, b):
+                return 'igual' if a == b else f'{"↑" if a > b else "↓"}{abs(a - b)}°'
+            self.lbl_ontem.set_label(f'Comparado a ontem: pico {diferenca(hoje[1], ontem[1])}, '
+                                     f'média {diferenca(hoje[2], ontem[2])} (ontem: {ontem[1]}° / {ontem[2]}°)')
+        self.lbl_ontem.set_visible(hoje[1] is not None and ontem[1] is not None)
+        return com_dados
+
     def atualizar_resumos(self, media, eventos, topo, n, ligada):
         """Uma linha no cabeçalho de cada cartão recolhido, para ver o principal sem abrir."""
         d, janela = self.diario.dados, list(self.historico)[-20:]
         b = bateria() if _BAT else None
         textos = {
             'hoje': f'pico {d["pico"]}° · média {media}°' if d['pico'] is not None else '',
+            'semana': (lambda q: f'mais quente: {q[0]} {q[1]}°' if q else '')(
+                max((x for x in self.grafico_semana.dias if x[1] is not None), key=lambda x: x[1], default=None)),
             'grafico': f'{min(janela)}–{max(janela)}°' if janela else '',
             'guarda': ('em soneca' if self.soneca_ate else f'{n} pausado{"s" if n != 1 else ""}' if n else 'ligadas')
                       if ligada else 'desligadas',
@@ -2336,7 +2622,7 @@ class Janela(Adw.ApplicationWindow):
         toast = Adw.Toast(title=texto, timeout=3)
         if botao:
             toast.set_button_label(botao)
-            toast.set_action_name(acao)
+            toast.set_detailed_action_name(acao)
         self.toasts.add_toast(toast)
 
     def opcoes_grafico(self, *_):
@@ -2369,12 +2655,36 @@ class Janela(Adw.ApplicationWindow):
         except (OSError, cairo.Error) as e:
             self.avisar(f'Não deu para salvar: {e}')
             return
-        self.ultima_imagem = caminho
+        self.ultimo_arquivo = caminho
         self.avisar('Gráfico salvo em Imagens/Sense8', 'Abrir', 'win.abrir_imagem')
 
+    def exportar_csv(self):
+        """Os últimos 15 min (CPU e GPU, uma linha a cada 3 s) num CSV com ';', que abre direto no LibreOffice."""
+        pasta = os.path.join(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) or os.path.expanduser('~'),
+                             'Sense8')
+        temps, horas, gpus = list(self.historico), list(self.horas), list(self.gpus)
+        if not temps:
+            self.avisar('Ainda não há leituras para exportar')
+            return
+        linhas = ['hora;cpu_c;gpu_c']
+        for i, (t, h) in enumerate(zip(temps, horas)):
+            j = i - (len(temps) - len(gpus))   # a GPU só começa a contar quando o app abre
+            linhas.append(f'{time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(h))};{t};{gpus[j] if j >= 0 else ""}')
+        caminho = os.path.join(pasta, time.strftime('temperaturas-%Y-%m-%d-%H%M%S.csv'))
+        try:
+            os.makedirs(pasta, exist_ok=True)
+            with open(caminho, 'w') as f:
+                f.write('\n'.join(linhas) + '\n')
+        except OSError as e:
+            self.avisar(f'Não deu para exportar: {e}')
+            return
+        self.ultimo_arquivo = caminho
+        self.avisar(f'{len(temps)} leituras salvas em {os.path.basename(os.path.dirname(pasta))}/Sense8', 'Abrir',
+                    'win.abrir_imagem')
+
     def abrir_imagem(self, *_):
-        if self.ultima_imagem:
-            Gio.AppInfo.launch_default_for_uri(GLib.filename_to_uri(self.ultima_imagem), None)
+        if self.ultimo_arquivo:
+            Gio.AppInfo.launch_default_for_uri(GLib.filename_to_uri(self.ultimo_arquivo), None)
 
     def previsao(self):
         """(texto, estilo) pela reta que melhor passa pelo último minuto."""
@@ -2450,7 +2760,7 @@ class Janela(Adw.ApplicationWindow):
     def lista_distracoes(self):
         """Os 3 mais pesados que não são o jogo, nem o Sense8, nem coisa da sessão; os já pausados primeiro."""
         pausados = [(pid, nome, None) for pid, (nome, _) in self.distracoes.pausados.items()]
-        livres = sorted((p for p in candidatos(self.procs, self.protegido, os.getpid())
+        livres = sorted((p for p in candidatos(self.procs, self.protegido, os.getpid(), nunca=self.contra.nunca)
                          if p.cpu >= 3 and p.pid not in self.distracoes.pausados and p.pid != os.getpid()),
                         key=lambda p: -p.cpu)
         return (pausados + [(p.pid, p.nome, p.cpu) for p in livres])[:3]
@@ -2549,9 +2859,14 @@ class Janela(Adw.ApplicationWindow):
 
     # region Contramedidas
 
-    def notificar(self, chave, titulo, corpo):
+    def notificar(self, chave, titulo, corpo, botoes=(), urgente=False):
+        """botoes: [(texto, ação do app, valor)], ex. ('Pausar', 'app.pausar', GLib.Variant(...))."""
         n = Gio.Notification.new(titulo)
         n.set_body(corpo)
+        for texto, acao, valor in botoes:
+            n.add_button_with_target(texto, acao, valor)
+        if urgente:
+            n.set_priority(Gio.NotificationPriority.URGENT)
         app = self.get_application()
         if app:
             app.send_notification(chave, n)
@@ -2565,20 +2880,21 @@ class Janela(Adw.ApplicationWindow):
         self.atualizar_telas()
 
     def retomar_um(self, botao, pid):
-        if pid in self.contra.pausados:
-            nome = self.contra.retomar(pid)
-            registrar(f'retomou {nome} (pid {pid}) pelo botão')
+        for grupo in (self.contra, self.travados):
+            if pid in grupo.pausados:
+                nome = grupo.retomar(pid)
+                registrar(f'retomou {nome} (pid {pid}) pelo botão')
         self.atualizar_telas()
 
-    def retomar_tudo(self, motivo):
-        retomados = self.contra.retomar_todos()
+    def retomar_tudo(self, motivo, travados=False):
+        retomados = self.contra.retomar_todos() + (self.travados.retomar_todos() if travados else [])
         for pid, nome in retomados:
             registrar(f'retomou {nome} (pid {pid}): {motivo}')
         if retomados and motivo != 'app fechado':
             self.notificar('contramedidas', 'Processos retomados', ', '.join(n for _, n in retomados) + f': {motivo}')
 
     def encerrar(self):
-        self.retomar_tudo('app fechado')
+        self.retomar_tudo('app fechado', travados=True)
         self.retomar_distracoes(avisar=False)
         if self.freio.nivel:   # nunca deixa a CPU freada depois de fechar
             self.freio.soltar()
@@ -2592,7 +2908,8 @@ class Janela(Adw.ApplicationWindow):
         agora = {'hora': time.time(), 'cpu': self.cpu, 'gpu': self.gpu, 'nvme': self.nvme, 'ram': round(self.ram),
                  'estado': classe(self.cpu, self.lim['pausa']), 'modo': self.modo, 'limites': self.lim,
                  'contramedidas': self.chave.get_active(), 'soneca': self.soneca_hora if self.soneca_ate else '',
-                 'pausados': [nome for nome, _ in self.contra.pausados.values()], 'bateria': bateria(),
+                 'pausados': [nome for nome, _ in (*self.contra.pausados.values(), *self.travados.pausados.values())],
+                 'bateria': bateria(),
                  'energia': {'texto': self.texto_energia(), 'ligada': self.config['energia'], 'perfil': self.config['perfil'],
                              'freio': self.freio.nivel, 'ok': self.energia_ok},
                  'hoje': {'pico': d['pico'], 'hora_pico': d['hora_pico'], 'media': self.diario.media(), 'acima80': d['acima80'],
@@ -2760,7 +3077,7 @@ class Janela(Adw.ApplicationWindow):
 
         if self.mem_baixa.alimentar(livre, time.monotonic()):
             pesados = pesados_memoria(self.procs, self.protegido)
-            alvos = sorted(candidatos(self.procs, self.protegido), key=lambda p: -p.rss)
+            alvos = sorted(candidatos(self.procs, self.protegido, nunca=self.contra.nunca), key=lambda p: -p.rss)
             self.alvo_memoria = alvos[0] if alvos else None
             if not self.avisou_memoria:
                 lista = ', '.join(f'{p.nome} ({p.rss >> 20} MiB)' for p in pesados)
@@ -2769,6 +3086,83 @@ class Janela(Adw.ApplicationWindow):
                 self.avisou_memoria = True
         else:
             self.alvo_memoria, self.avisou_memoria = None, False
+
+    # region Avisos
+
+    def vigiar_bateria(self, b):
+        """Um aviso ao chegar em 20% e outro em 10% na bateria; carregando, um quando passa de 80%."""
+        if not b or not self.config['aviso_bateria']:
+            return
+        carga, antes = b['carga'], self.bat_antes
+        self.bat_antes = carga
+        if b['status'] == 'Discharging':
+            self.bat_avisos.discard('cheia')
+            for nivel in BAT_AVISOS:   # do menor para o maior: abrindo já em 8%, avisa dos 10%, não dos 20%
+                if carga <= nivel and nivel not in self.bat_avisos:
+                    self.bat_avisos.update(n for n in BAT_AVISOS if n >= nivel)
+                    resta = f' Dá para mais uns {b["restante"] // 3600}h{b["restante"] % 3600 // 60:02d}.' if b['restante'] else ''
+                    registrar(f'ALERTA bateria em {carga}%')
+                    self.notificar('bateria', f'Bateria em {carga}%', f'Hora de procurar uma tomada.{resta}',
+                                   urgente=nivel == BAT_AVISOS[0])
+                    break
+            return
+        self.bat_avisos.difference_update(BAT_AVISOS)
+        if b['status'] == 'Charging' and antes is not None and antes < BAT_CHEIA <= carga and 'cheia' not in self.bat_avisos:
+            self.bat_avisos.add('cheia')
+            self.notificar('bateria', f'Bateria em {carga}%',
+                           f'Se não for sair agora, tirar da tomada por volta de {BAT_CHEIA}% ajuda a bateria a durar mais anos.')
+
+    def vigiar_componentes(self):
+        """GPU e SSD acima do limite por 30 s: avisa uma vez por episódio (de novo só depois de esfriar 5°)."""
+        if not self.config['aviso_componentes']:
+            return
+        for chave, nome, temp in (('gpu', 'GPU', self.gpu), ('nvme', 'SSD (NVMe)', self.nvme)):
+            if self.comp_quente[chave].alimentar(temp, time.monotonic()):
+                if chave not in self.avisou_comp:
+                    self.avisou_comp.add(chave)
+                    registrar(f'ALERTA {nome} a {temp}°C')
+                    dica = ('jogos e vídeo pesam nela' if chave == 'gpu'
+                            else 'cópias grandes ou um disco quase cheio esquentam o SSD')
+                    self.notificar(f'quente-{chave}', f'{nome} a {temp}°C',
+                                   f'Passou de {self.lim[chave]}°C por 30 s seguidos; {dica}.')
+            elif temp is not None and temp <= self.lim[chave] - 5:
+                self.avisou_comp.discard(chave)
+
+    def vigiar_loops(self):
+        """Uma vez por minuto: quem passa de 90% de CPU por 5 min seguidos costuma ser um app travado em loop.
+        Tem um leitor próprio, então o % é a média do minuto inteiro e não um pico."""
+        if not (self.config['aviso_loop'] and self.modo != 'Jogo') and not self.travados.pausados:
+            self.em_loop, self.leitor_loop.t_antes = {}, None
+            return
+        procs = self.leitor_loop.ler()
+        self.travados.limpar(procs)
+        if not self.config['aviso_loop'] or self.modo == 'Jogo':
+            self.em_loop = {}
+            return
+        quentes = {(p.pid, p.inicio): p for p in candidatos(procs, self.protegido, nunca=self.contra.nunca)
+                   if p.cpu >= LOOP_CPU}
+        self.em_loop = {k: self.em_loop.get(k, 0) + 1 for k in quentes}
+        for k, minutos in self.em_loop.items():
+            if minutos == LOOP_MIN:
+                p = quentes[k]
+                registrar(f'ALERTA {p.nome} (pid {p.pid}) em {p.cpu:.0f}% de CPU há {LOOP_MIN} min')
+                self.notificar(f'loop-{p.pid}', f'{p.nome} não larga a CPU',
+                               f'Está em {p.cpu:.0f}% há {LOOP_MIN} minutos seguidos. Se não for você compilando ou '
+                               'exportando algo, pode ter travado em loop.',
+                               [('Pausar', 'app.pausar', GLib.Variant('(ix)', k)),
+                                ('Nunca pausar', 'app.nunca', GLib.Variant('s', p.nome))])
+
+    def pausar_travado(self, pid, inicio):
+        """Pelo botão da notificação. Fica pausado até você retomar: esfriar não traz de volta."""
+        p = next((c for c in candidatos(self.leitor.ler(), self.protegido) if c.pid == pid and c.inicio == inicio), None)
+        if p and self.travados.pausar(p):
+            registrar(f'pausou {p.nome} (pid {pid}), travado em loop')
+            self.diario.pausou()
+            self.notificar(f'loop-{pid}', f'{p.nome} pausado',
+                           f'Fica parado até você retomar no {NOME} (rodapé ou "Retomar processos pausados").',
+                           [('Retomar', 'app.retomar', None)])
+        if self.get_visible():
+            self.atualizar_telas()
 
     # endregion
 
@@ -2790,11 +3184,16 @@ class Janela(Adw.ApplicationWindow):
             self.diario.amostra(self.cpu, self.lim['pausa'])
             if self.energia_ok and (self.config['energia'] or self.freio.nivel):
                 self.vigiar_energia(bateria())
+            self.vigiar_componentes()
             self.ticks += 1
+            if self.ticks % 10 == 1:   # a cada 30 s
+                self.vigiar_bateria(bateria())
             if self.ticks % 20 == 0:   # a cada minuto
                 self.guardar()
                 self.vigiar_memoria()
             if hasattr(self, 'modo'):
+                if self.ticks % 20 == 0:
+                    self.vigiar_loops()
                 self.contramedidas(self.cpu, livre)
                 if self.config['bandeja'] or self.ticks % 20 == 0:
                     self.escrever_agora()
@@ -2803,6 +3202,11 @@ class Janela(Adw.ApplicationWindow):
         except Exception:
             traceback.print_exc()
         return True
+
+    def cor_componente(self, temp, chave):
+        if temp is None or temp < self.lim[chave] - 8:
+            return None
+        return 'quente' if temp >= self.lim[chave] else 'morno'
 
     def atualizar_telas(self):
         cpu, gpu = self.cpu, self.gpu
@@ -2821,6 +3225,8 @@ class Janela(Adw.ApplicationWindow):
         self.lbl_soneca.set_label(f'até {self.soneca_hora}')
         gpu_txt = f'{gpu}°C' if gpu is not None else '--'
         ram_txt = f'{self.ram:.0f}%'
+        for lbl in (self.lbl_gpu, self.chips_g['GPU'], self.lbl_gpu_j):
+            self.pintar(lbl, ('morno', 'quente'), self.cor_componente(gpu, 'gpu'))
 
         # aviso de memória
         alvo = self.alvo_memoria
@@ -2860,11 +3266,12 @@ class Janela(Adw.ApplicationWindow):
         self.lbl_energia.set_visible(not self.energia_ok)
         if self.energia_ok:
             self.textos_energia.set_tooltip_text(self.lbl_energia.get_label())
-        if tuple(self.contra.pausados) != self.ultimos_pausados:
-            self.ultimos_pausados = tuple(self.contra.pausados)
+        todos = {**self.contra.pausados, **self.travados.pausados}
+        if tuple(todos) != self.ultimos_pausados:
+            self.ultimos_pausados = tuple(todos)
             while (filho := self.lista_pausados.get_first_child()):
                 self.lista_pausados.remove(filho)
-            for pid, (nome, _) in self.contra.pausados.items():
+            for pid, (nome, _) in todos.items():
                 linha = Gtk.Box(spacing=10)
                 linha.append(Gtk.Image.new_from_icon_name('media-playback-pause-symbolic'))
                 linha.append(Gtk.Label(label=nome, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END))
@@ -2875,7 +3282,7 @@ class Janela(Adw.ApplicationWindow):
                 b.connect('clicked', self.retomar_um, pid)
                 linha.append(b)
                 self.lista_pausados.append(linha)
-            self.lista_pausados.set_visible(n > 0)
+            self.lista_pausados.set_visible(bool(todos))
 
         if self.modo == 'Normal':
             texto_estado, estilo = ESTADOS_CPU[estado]
@@ -2891,7 +3298,16 @@ class Janela(Adw.ApplicationWindow):
                 self.pintar(self.lbl_tendencia, ('quente', 'frio'), 'quente' if d_t > 0 else 'frio')
             self.lbl_gpu.set_label(gpu_txt)
             self.lbl_nvme.set_label(f'{self.nvme}°C' if self.nvme is not None else '--')
+            self.pintar(self.lbl_nvme, ('morno', 'quente'), self.cor_componente(self.nvme, 'nvme'))
             self.lbl_ram.set_label(ram_txt)
+            media_mhz, topo_mhz = frequencia()
+            self.chip_freq.set_visible(media_mhz is not None)
+            if media_mhz:
+                _, maximo, hw = cpu_agora()
+                self.lbl_freq.set_label(ghz(media_mhz))
+                self.chip_freq.set_tooltip_text(f'Média dos {len(_FREQS)} núcleos agora · o mais rápido em {ghz(topo_mhz)}\n'
+                                                + ('Sem limite de frequência' if maximo >= hw
+                                                   else f'Limitada a {ghz(maximo)} (freio ou modo de energia)'))
             if self.aberto('grafico'):
                 self.grafico.queue_draw()
 
@@ -2902,6 +3318,8 @@ class Janela(Adw.ApplicationWindow):
             self.chips_hoje['≥80°C'].set_label(duracao(d['acima80']))
             self.chips_hoje['pausas'].set_label(str(d['pausas']))
             self.lbl_hoje.set_label(f'pico às {d["hora_pico"] or "--"} · ≥{self.lim["pausa"]}°C por {duracao(d["acima_pausa"])}')
+            if self.aberto('hoje') or self.aberto('semana') or self.ticks % 20 == 0 or not self.grafico_semana.dias:
+                self.atualizar_semana()
 
             self.atualizar_bateria()
 
@@ -2934,10 +3352,21 @@ class Janela(Adw.ApplicationWindow):
             self.lbl_sem_eventos.set_visible(not eventos)
 
             topo = sorted(self.procs.values(), key=lambda p: -p.cpu)[:3]
-            for i, (linha, nome, barra, valor) in enumerate(self.linhas_processos):
+            for i, (linha, nome, barra, valor, escudo) in enumerate(self.linhas_processos):
                 linha.set_visible(i < len(topo))
                 if i < len(topo):
                     p = topo[i]
+                    escudo.nome = p.nome
+                    sessao = de_sessao(p) or p.uid != UID or p.pid == os.getpid() or eh_claude(p)
+                    ligado = sessao or p.nome in self.contra.nunca
+                    escudo.set_sensitive(not sessao)
+                    icone = 'security-high-symbolic' if ligado else 'security-low-symbolic'
+                    if escudo.get_icon_name() != icone:
+                        escudo.set_icon_name(icone)
+                    self.pintar(escudo, ('ligado',), 'ligado' if ligado else None)
+                    escudo.set_tooltip_text('Do sistema: as contramedidas nunca pausam' if sessao else
+                                            f'{p.nome} nunca é pausado. Clique para tirar da lista' if ligado else
+                                            f'Nunca pausar {p.nome}')
                     nome.set_label(p.nome)
                     barra.set_value(min(100, p.cpu))
                     self.pintar(barra, ('frio', 'morno', 'quente'), 'frio' if p.cpu < 50 else 'morno' if p.cpu < 90 else 'quente')
@@ -3008,9 +3437,11 @@ class App(Adw.Application):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self.sair)
         # ações do app (o indicador da barra chama pelo D-Bus)
         for nome, tipo, funcao in (('abrir', 's', self.abrir), ('soneca', 'i', lambda j, v: j.soneca(v.get_int32())),
-                                   ('retomar', None, lambda j, _v: j.retomar_tudo('pela barra de tarefas')),
+                                   ('retomar', None, lambda j, _v: j.retomar_tudo('pela barra de tarefas', travados=True)),
                                    ('sair', None, lambda j, _v: j.sair()),
-                                   ('energia', 's', lambda j, v: j.definir_energia(v.get_string()))):
+                                   ('energia', 's', lambda j, v: j.definir_energia(v.get_string())),
+                                   ('pausar', '(ix)', lambda j, v: j.pausar_travado(*v.unpack())),
+                                   ('nunca', 's', lambda j, v: j.nunca_pausar(v.get_string(), True))):
             a = Gio.SimpleAction.new(nome, GLib.VariantType.new(tipo) if tipo else None)
             a.connect('activate', lambda _a, v, f=funcao: self.janela() and f(self.janela(), v))
             self.add_action(a)
