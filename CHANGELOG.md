@@ -2,6 +2,25 @@
 
 As versões seguem os dias do [plano](docs/plano.md). O detalhe de cada mudança está no histórico do git.
 
+## [1.1.0]
+
+### Adicionado
+- **Barra lateral de navegação** com um botão por modo, que recolhe para só ícones (F9) e lembra como você deixou. A pílula no topo continua como opção.
+- Indicador do modo ativo na barra (faixa e fundo na cor de destaque, com transição).
+- Temperatura da CPU sempre à vista no pé da barra, colorida pela faixa.
+- Selos na barra: quantos processos estão pausados (Normal) e um ponto quando tem jogo rodando (Jogo).
+- Popover de **Aparência** (Ctrl+Shift+A) com bolinhas de tema e de cor, navegação e densidade. Tema e destaque saíram do menu, que ficou mais enxuto.
+- Temas **Grafite**, **Meia-noite** (preto puro) e **Papel** (claro e quente).
+- Cores de destaque Rosa, Âmbar, Menta e Ardósia, e a **Térmica**, que muda com a temperatura da CPU.
+- A cor de destaque vale no app todo: chaves, seleções e foco.
+- Densidade **Compacta**.
+- Barra da temperatura em degradê térmico.
+- Cartões com realce ao passar o mouse.
+- Cartões entram em cascata ao abrir a janela (uma vez; nada fica rodando).
+- O herói pisca três vezes quando a CPU entra na faixa quente.
+- Linha embaixo do cabeçalho só quando o conteúdo está rolado.
+- Transição de modo **Sobrepor** e animações **Seguir o sistema** (respeita o "reduzir animações" do GNOME).
+
 ## [1.0.1]
 
 ### Corrigido

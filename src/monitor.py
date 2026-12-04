@@ -48,9 +48,32 @@ ICONES_MODO = {'Normal': 'view-grid-symbolic', 'Gráfico': 'x-office-presentatio
 ICONE_SONECA = 'io.github.aaroncrvl.Sense8-soneca-symbolic'
 CARTOES = ['hoje', 'semana', 'bateria', 'grafico', 'guarda', 'eventos', 'processos']   # ordem padrão dos cartões do modo Normal
 TEMAS = {'sistema': ('Seguir o sistema', Adw.ColorScheme.DEFAULT), 'claro': ('Claro', Adw.ColorScheme.FORCE_LIGHT),
-         'escuro': ('Escuro', Adw.ColorScheme.FORCE_DARK)}
+         'escuro': ('Escuro', Adw.ColorScheme.FORCE_DARK), 'grafite': ('Grafite', Adw.ColorScheme.FORCE_DARK),
+         'meia_noite': ('Meia-noite', Adw.ColorScheme.FORCE_DARK), 'papel': ('Papel', Adw.ColorScheme.FORCE_LIGHT)}
+# temas próprios: trocam as cores nomeadas da libadwaita (o resto do app segue sozinho)
+TEMAS_CSS = {
+    'grafite': """
+@define-color window_bg_color #232528; @define-color headerbar_bg_color #232528; @define-color view_bg_color #1c1e21;
+@define-color popover_bg_color #2c2f33; @define-color dialog_bg_color #2c2f33; @define-color card_bg_color alpha(white, 0.05);
+window.background { background-color: #232528; }""",
+    'meia_noite': """
+@define-color window_bg_color #000000; @define-color headerbar_bg_color #000000; @define-color view_bg_color #0b0b0b;
+@define-color popover_bg_color #161616; @define-color dialog_bg_color #161616; @define-color card_bg_color alpha(white, 0.06);
+window.background { background-color: #000000; }""",
+    'papel': """
+@define-color window_bg_color #f5efe4; @define-color headerbar_bg_color #f5efe4; @define-color view_bg_color #fbf7f0;
+@define-color popover_bg_color #fbf7f0; @define-color dialog_bg_color #fbf7f0;
+@define-color window_fg_color #3a3127; @define-color view_fg_color #3a3127; @define-color headerbar_fg_color #3a3127;
+@define-color popover_fg_color #3a3127;
+window.background { background-color: #f5efe4; }""",
+}
+AMOSTRAS_TEMA = {'sistema': 'linear-gradient(135deg, #fafafa 50%, #303030 50%)', 'claro': '#fafafa', 'escuro': '#303030',
+                 'grafite': '#232528', 'meia_noite': '#000000', 'papel': '#f5efe4'}
 DESTAQUES = {'pessego': ('Pêssego', '#e38c59'), 'salvia': ('Sálvia', '#4fae8a'),
-             'lavanda': ('Lavanda', '#9a7fd1'), 'ceu': ('Céu', '#4c9bd6')}
+             'lavanda': ('Lavanda', '#9a7fd1'), 'ceu': ('Céu', '#4c9bd6'), 'rosa': ('Rosa', '#d96c9a'),
+             'ambar': ('Âmbar', '#d4a03a'), 'menta': ('Menta', '#3fb0a9'), 'ardosia': ('Ardósia', '#7d8ca3'),
+             'termica': ('Térmica (segue a CPU)', None)}
+COR_TERMICA = {'frio': '#4fae8a', 'morno': '#d9933f', 'quente': '#d95f52'}
 ATALHOS = [
     ('Modos', [("win.modo('Normal')", '<Ctrl>1', 'Modo Normal'), ("win.modo('Gráfico')", '<Ctrl>2', 'Modo Gráfico'),
                ("win.modo('Jogo')", '<Ctrl>3', 'Modo Jogo'), ("win.modo('Logs')", '<Ctrl>4', 'Logs do sistema')]),
@@ -64,6 +87,8 @@ ATALHOS = [
                            ('win.expandir', '<Ctrl>e', 'Abrir / recolher todos os cartões')]),
     ('Contramedidas', [('win.soneca(30)', '<Ctrl><Shift>s', 'Soneca de 30 min'),
                        ('win.retomar', '<Ctrl><Shift>r', 'Retomar processos pausados')]),
+    ('Aparência', [('win.lateral', 'F9', 'Recolher / abrir a barra lateral'),
+                   ('win.aparencia', '<Ctrl><Shift>a', 'Tema, cor de destaque e densidade')]),
     ('Janela', [('win.atalhos', '<Ctrl>question', 'Atalhos de teclado'), ('win.fechar', '<Ctrl>w', 'Fechar a janela'),
                 ('win.sair', '<Ctrl>q', 'Sair de vez')]),
 ]
@@ -79,11 +104,15 @@ COR_FRIO, COR_QUENTE, COR_GPU = (0.31, 0.68, 0.54), (0.86, 0.36, 0.31), (0.47, 0
 # cor das marcas de evento no gráfico, pela palavra que aparece na linha do log
 MARCAS = (('freio', (0.96, 0.6, 0.2)), ('PAUSADO', COR_QUENTE), ('pausou', COR_QUENTE),
           ('RETOMADO', COR_FRIO), ('retomou', COR_FRIO), ('ALERTA', (0.93, 0.75, 0.2)))
-ANIMACOES = {'completas': ('Completas', 350), 'suaves': ('Suaves', 180), 'nenhuma': ('Desligadas', 0)}
+ANIMACOES = {'completas': ('Completas', 350), 'suaves': ('Suaves', 180), 'sistema': ('Seguir o sistema', None),
+             'nenhuma': ('Desligadas', 0)}
 TRANSICOES = {'deslizar': ('Deslizar', Gtk.StackTransitionType.SLIDE_LEFT_RIGHT),
               'esmaecer': ('Esmaecer', Gtk.StackTransitionType.CROSSFADE),
+              'sobrepor': ('Sobrepor', Gtk.StackTransitionType.OVER_LEFT_RIGHT),
               'girar': ('Girar', Gtk.StackTransitionType.ROTATE_LEFT_RIGHT),
               'subir': ('Subir', Gtk.StackTransitionType.SLIDE_UP_DOWN)}
+NAVEGACOES = {'lateral': 'Barra lateral', 'topo': 'Pílula no topo'}
+DENSIDADES = {'confortavel': 'Confortável', 'compacta': 'Compacta'}
 PERIODOS = {'Desde que ligou': ['-b'], 'Últimas 24 h': ['--since', '-24h'], 'Últimos 7 dias': ['--since', '-7d']}
 # só o que importa para quem usa o notebook; o resto do journal fica escondido
 # (categoria, ícone, padrão, texto; {x} é o nome capturado)
@@ -212,6 +241,36 @@ levelbar.fina trough { min-height: 6px; }
 levelbar.frio block.filled { background-color: #4fae8a; }
 levelbar.morno block.filled { background-color: #d9933f; }
 levelbar.quente block.filled { background-color: #d95f52; }
+@define-color accent_color DESTAQUE;
+@define-color accent_bg_color DESTAQUE;
+@define-color accent_fg_color #ffffff;
+headerbar { transition: box-shadow 200ms ease-out; }
+headerbar.rolado { box-shadow: inset 0 -1px alpha(currentColor, 0.12); }
+.cartao { transition: background-color 200ms ease-out; }
+.cartao:hover { background-color: alpha(currentColor, 0.075); }
+.heroi levelbar block.filled { background-image: linear-gradient(to right, #4fae8a, #d9933f 75%, #d95f52); }
+.heroi.pulso { background-color: alpha(#d95f52, 0.30); }
+.lateral { padding: 8px 6px; background-color: alpha(currentColor, 0.03); border-right: 1px solid alpha(currentColor, 0.07); }
+.lateral button.modo { border-radius: 12px; min-height: 38px; padding: 0 10px; background: none; box-shadow: none;
+                       transition: background-color 200ms ease-out, box-shadow 200ms ease-out, color 200ms ease-out; }
+.lateral button.modo:hover { background-color: alpha(currentColor, 0.07); }
+.lateral button.modo:checked { background-color: alpha(DESTAQUE, 0.18); color: DESTAQUE; box-shadow: inset 3px 0 DESTAQUE; }
+.lateral button.modo:checked label { font-weight: 700; }
+.lateral .recolher { min-height: 30px; border-radius: 10px; opacity: 0.7; }
+.lado-temp { font-weight: 700; font-size: 13px; font-feature-settings: "tnum"; padding: 4px 0; }
+.selo { min-width: 15px; min-height: 15px; padding: 0 4px; border-radius: 999px; font-size: 9px; font-weight: 800;
+        background-color: #d9933f; color: #ffffff; }
+.selo.ponto { min-width: 8px; min-height: 8px; padding: 0; background-color: #4fae8a; }
+.amostra { min-width: 28px; min-height: 28px; border-radius: 999px; box-shadow: inset 0 0 0 1px alpha(currentColor, 0.3); }
+button.escolha { padding: 4px; border-radius: 999px; background: none; box-shadow: none; }
+button.escolha:checked .amostra { box-shadow: 0 0 0 2px @popover_bg_color, 0 0 0 4px DESTAQUE; }
+button.escolha label { font-size: 10px; opacity: 0.75; }
+.aparencia .titulo { margin-top: 4px; }
+.compacta .cartao { padding: 9px 12px; border-radius: 14px; }
+.compacta .heroi { padding: 10px 14px; border-radius: 18px; }
+.compacta .temp { font-size: 52px; }
+.compacta .chip { padding: 4px 8px; }
+.compacta .lateral button.modo { min-height: 30px; }
 """
 
 ESTADOS_CPU = {'frio': ('tranquila', 'ok'), 'morno': ('aquecendo', 'atencao'), 'quente': ('quente', 'perigo')}
@@ -502,14 +561,30 @@ def marcas_do_log(desde):
 _provedor = None
 
 
-def aplicar_tema(tema, destaque):
+def cor_destaque(destaque, estado='frio'):
+    """Hex da cor de destaque; a 'Térmica' acompanha a faixa de temperatura da CPU."""
+    if destaque == 'termica':
+        return COR_TERMICA.get(estado, COR_TERMICA['frio'])
+    return (DESTAQUES.get(destaque) or DESTAQUES['pessego'])[1] or DESTAQUES['pessego'][1]
+
+
+def css_amostras():
+    """Bolinhas do popover de Aparência, uma classe por tema e por cor."""
+    linhas = [f'.amostra-tema-{k} {{ background: {v}; }}' for k, v in AMOSTRAS_TEMA.items()]
+    linhas += [f'.amostra-cor-{k} {{ background: {v}; }}' for k, (_, v) in DESTAQUES.items() if v]
+    linhas.append('.amostra-cor-termica { background: linear-gradient(135deg, #4fae8a, #d9933f 55%, #d95f52); }')
+    return '\n'.join(linhas)
+
+
+def aplicar_tema(tema, destaque, estado='frio'):
     global _provedor
-    cor = DESTAQUES.get(destaque, DESTAQUES['pessego'])[1]
+    cor = cor_destaque(destaque, estado)
     if _provedor is None:
         _provedor = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), _provedor,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-    _provedor.load_from_data(CSS.replace(b'DESTAQUE', cor.encode()))
+    css = CSS.decode() + css_amostras() + TEMAS_CSS.get(tema, '')
+    _provedor.load_from_data(css.replace('DESTAQUE', cor).encode())
     Adw.StyleManager.get_default().set_color_scheme(TEMAS.get(tema, TEMAS['sistema'])[1])
     Grafico.cor = tuple(int(cor[i:i + 2], 16) / 255 for i in (1, 3, 5))
 
@@ -1019,7 +1094,8 @@ def ler_config():
               'animacoes': 'completas', 'transicao': 'deslizar', 'periodo_logs': 'Desde que ligou',
               'energia': False, 'perfil': 'auto', 'detalhes_heroi': False,
               'grafico_gpu': True, 'grafico_eventos': True, 'turbo_jogo': False, 'som_jogo': True, 'tamanhos': {},
-              'nunca_pausar': [], 'aviso_bateria': True, 'aviso_componentes': True, 'aviso_loop': True, 'ocultos': []}
+              'nunca_pausar': [], 'aviso_bateria': True, 'aviso_componentes': True, 'aviso_loop': True, 'ocultos': [],
+              'navegacao': 'lateral', 'lateral_aberta': False, 'densidade': 'confortavel'}
     try:
         with open(CONFIG) as f:
             padrao.update(json.load(f))
@@ -1518,6 +1594,8 @@ class Janela(Adw.ApplicationWindow):
         self.semana_lida, self.semana = None, {}
         self.soneca_ate, self.soneca_hora = None, ''
         self.saindo, self.segurando = False, False
+        self.estado_tema, self.estado_antes, self.pulsando = 'frio', None, 0
+        self.animacoes_cartoes, self.rolagens = [], {}
         aplicar_tema(self.config['tema'], self.config['destaque'])
         self.minimo, self.maximo = None, None
         self.leitor, self.procs, self.varreu = LeitorProcs(), {}, False
@@ -1556,7 +1634,11 @@ class Janela(Adw.ApplicationWindow):
         self.lbl_saudacao.add_css_class('saudacao')
         self.titulo.add_named(self.lbl_saudacao, 'saudacao')
         self.titulo.add_named(self.seletor(), 'seletor')
-        self.titulo.set_visible_child_name('seletor')
+        self.lbl_nome_modo = Gtk.Label()   # com a barra lateral, o topo mostra só o nome do modo
+        self.lbl_nome_modo.add_css_class('saudacao')
+        self.titulo.add_named(self.lbl_nome_modo, 'nome')
+        self.titulo.set_visible_child_name(self.titulo_padrao())
+        self.cabecalho = cabecalho
         cabecalho.set_title_widget(com_icone(self.titulo))
         self.btn_organizar = Gtk.ToggleButton(icon_name='view-list-bullet-symbolic',
                                               tooltip_text='Organizar cartões: mover, arrastar, minimizar e esconder')
@@ -1580,6 +1662,9 @@ class Janela(Adw.ApplicationWindow):
         self.btn_limites = Gtk.MenuButton(icon_name='preferences-system-symbolic', tooltip_text='Ajustar limites (Ctrl+,)',
                                           popover=self.popover_limites())
         cabecalho.pack_end(self.btn_limites)
+        self.btn_aparencia = Gtk.MenuButton(icon_name='color-select-symbolic', tooltip_text='Aparência (Ctrl+Shift+A)',
+                                            popover=self.popover_aparencia())
+        cabecalho.pack_end(self.btn_aparencia)
         caixa.append(cabecalho)
 
         # aviso de memória (o Adw.Banner só existe a partir da Adw 1.3)
@@ -1599,7 +1684,14 @@ class Janela(Adw.ApplicationWindow):
         self.pilha.add_named(self.pagina_grafico(), 'Gráfico')
         self.pilha.add_named(self.pagina_jogo(), 'Jogo')
         self.pilha.add_named(self.pagina_logs(), 'Logs')
-        caixa.append(self.pilha)
+        corpo = Gtk.Box(vexpand=True)
+        self.revela_lateral = Gtk.Revealer(child=self.barra_lateral(), reveal_child=self.config['navegacao'] == 'lateral',
+                                           transition_type=Gtk.RevealerTransitionType.SLIDE_RIGHT)
+        corpo.append(self.revela_lateral)
+        self.pilha.set_hexpand(True)
+        corpo.append(self.pilha)
+        caixa.append(corpo)
+        self.aplicar_densidade()
         self.caixa_rodape = self.rodape()
         caixa.append(self.caixa_rodape)
         self.toasts = Adw.ToastOverlay(child=caixa)   # avisos rápidos de confirmação, embaixo
@@ -1718,15 +1810,7 @@ class Janela(Adw.ApplicationWindow):
     # region Menu, atalhos e segundo plano
 
     def menu(self):
-        menu = Gio.Menu()
-        tema = Gio.Menu()
-        for chave, (nome, _) in TEMAS.items():
-            tema.append(nome, f'win.tema::{chave}')
-        menu.append_section('Tema', tema)
-        destaque = Gio.Menu()
-        for chave, (nome, _) in DESTAQUES.items():
-            destaque.append(nome, f'win.destaque::{chave}')
-        menu.append_section('Cor de destaque', destaque)
+        menu = Gio.Menu()   # tema e cor de destaque moram no popover de Aparência
         contra = Gio.Menu()
         contra.append('Soneca de 30 min', 'win.soneca(30)')
         contra.append('Soneca de 1 h', 'win.soneca(60)')
@@ -1799,6 +1883,10 @@ class Janela(Adw.ApplicationWindow):
         estado('bandeja', self.config['bandeja'], self.bandeja_mudou)
         estado('animacoes', self.config['animacoes'], self.animacoes_mudou)
         estado('transicao', self.config['transicao'], self.animacoes_mudou)
+        estado('navegacao', self.config['navegacao'], self.aparencia_mudou)
+        estado('densidade', self.config['densidade'], self.aparencia_mudou)
+        acao('lateral', lambda *_: self.alternar_lateral())
+        acao('aparencia', lambda *_: self.btn_aparencia.popup())
         for nome in ('aviso_bateria', 'aviso_componentes', 'aviso_loop'):
             estado(nome, self.config[nome], self.aviso_mudou)
 
@@ -1825,7 +1913,10 @@ class Janela(Adw.ApplicationWindow):
         a.set_state(valor)
         self.config[a.get_name()] = valor.get_string()
         salvar_config(self.config)
-        aplicar_tema(self.config['tema'], self.config['destaque'])
+        self.repintar_tema()
+
+    def repintar_tema(self):
+        aplicar_tema(self.config['tema'], self.config['destaque'], self.estado_tema)
         for g in (self.grafico, self.grafico_g, self.grafico_j):
             g.queue_draw()
 
@@ -1840,16 +1931,27 @@ class Janela(Adw.ApplicationWindow):
         salvar_config(self.config)
         self.aplicar_animacoes()
 
-    def aplicar_animacoes(self):
+    def duracao_animacoes(self):
+        """ms das animações; 'Seguir o sistema' respeita o 'reduzir animações' do GNOME."""
         duracao_ms = ANIMACOES.get(self.config['animacoes'], ANIMACOES['completas'])[1]
+        if duracao_ms is None:
+            fonte = Gio.SettingsSchemaSource.get_default()   # schema ausente derruba o processo, então confere antes
+            ligadas = (not fonte or not fonte.lookup('org.gnome.desktop.interface', True)
+                       or Gio.Settings.new('org.gnome.desktop.interface').get_boolean('enable-animations'))
+            duracao_ms = ANIMACOES['suaves'][1] if ligadas else 0
+        return duracao_ms
+
+    def aplicar_animacoes(self):
+        duracao_ms = self.duracao_animacoes()
         Gtk.Settings.get_default().set_property('gtk-enable-animations', duracao_ms > 0)
         self.pilha.set_transition_type(TRANSICOES.get(self.config['transicao'], TRANSICOES['deslizar'])[1]
                                        if duracao_ms else Gtk.StackTransitionType.NONE)
         self.pilha.set_transition_duration(duracao_ms)
         for c in self.cartoes.values():
             c['revela'].set_transition_duration(int(duracao_ms * 0.7))
-        for r in self.nomes_modo.values():
+        for r in list(self.nomes_modo.values()) + list(self.nomes_lado.values()):
             r.set_transition_duration(int(duracao_ms * 0.55))
+        self.revela_lateral.set_transition_duration(int(duracao_ms * 0.7))
 
     def mostrar_temperatura(self, cpu):
         """Atualiza o número grande; em 'Completas' ele conta até o valor novo em ~0,4 s."""
@@ -1874,6 +1976,7 @@ class Janela(Adw.ApplicationWindow):
         texto = f'{cpu}°C' if cpu is not None else '--°C'
         for lbl in (self.lbl_cpu, self.lbl_cpu_g, self.lbl_cpu_j):
             lbl.set_label(texto)
+        self.lbl_lado_temp.set_label(texto.replace('C', ''))
         if cpu is not None:
             self.barra.set_value(max(30, min(95, cpu)))
 
@@ -1961,7 +2064,7 @@ class Janela(Adw.ApplicationWindow):
 
         def voltar():
             self.id_saudacao = None
-            self.titulo.set_visible_child_name('seletor')
+            self.titulo.set_visible_child_name(self.titulo_padrao())
             return False
         self.id_saudacao = GLib.timeout_add(3500, voltar)
 
@@ -1973,6 +2076,7 @@ class Janela(Adw.ApplicationWindow):
         self.procs = self.leitor.ler()   # escondida, a varredura pode ter ficado parada
         self.atualizar_telas()
         self.present()
+        self.cascata()
         if self.modo == 'Logs':
             self.carregar_logs()
 
@@ -2252,6 +2356,140 @@ class Janela(Adw.ApplicationWindow):
             self.botoes_modo[modo], self.nomes_modo[modo] = b, nome
         return caixa
 
+    # region Barra lateral e aparência
+
+    def titulo_padrao(self):
+        return 'nome' if self.config['navegacao'] == 'lateral' else 'seletor'
+
+    def barra_lateral(self):
+        """Navegação lateral: um botão por modo, selos de aviso e a temperatura sempre à vista."""
+        lateral = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        lateral.add_css_class('lateral')
+        aberta = self.config['lateral_aberta']
+        self.botoes_lado, self.nomes_lado, self.selos, grupo = {}, {}, {}, None
+        for modo in MODOS:
+            # folga em volta do ícone para o selo ficar no canto, sem tampar o desenho
+            icone = Gtk.Overlay(child=Gtk.Image(icon_name=ICONES_MODO[modo], margin_end=7, margin_top=5))
+            selo = Gtk.Label(halign=Gtk.Align.END, valign=Gtk.Align.START, visible=False, can_target=False)
+            selo.add_css_class('selo')
+            if modo == 'Jogo':
+                selo.add_css_class('ponto')   # no Jogo o selo é um ponto: tem jogo rodando
+            icone.add_overlay(selo)
+            conteudo = Gtk.Box()
+            conteudo.append(icone)
+            nome = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_RIGHT, reveal_child=aberta,
+                                child=Gtk.Label(label=modo, xalign=0, margin_start=6, margin_end=8))
+            conteudo.append(nome)
+            b = Gtk.ToggleButton(child=conteudo, group=grupo, tooltip_text=f'{modo} (Ctrl+{MODOS.index(modo) + 1})')
+            b.add_css_class('modo')
+            grupo = grupo or b
+            b.connect('toggled', lambda bt, m=modo: bt.get_active() and self.botoes_modo[m].set_active(True))
+            lateral.append(b)
+            self.botoes_lado[modo], self.nomes_lado[modo], self.selos[modo] = b, nome, selo
+        lateral.append(Gtk.Box(vexpand=True))
+        self.lbl_lado_temp = Gtk.Label(label='--°', tooltip_text='Temperatura da CPU agora')
+        self.lbl_lado_temp.add_css_class('lado-temp')
+        lateral.append(self.lbl_lado_temp)
+        recolher = Gtk.Button(icon_name='sidebar-show-symbolic', tooltip_text='Recolher / abrir a barra (F9)')
+        recolher.add_css_class('flat')
+        recolher.add_css_class('recolher')
+        recolher.connect('clicked', lambda *_: self.alternar_lateral())
+        lateral.append(recolher)
+        return lateral
+
+    def alternar_lateral(self):
+        if self.config['navegacao'] != 'lateral':
+            return
+        self.config['lateral_aberta'] = aberta = not self.config['lateral_aberta']
+        for r in self.nomes_lado.values():
+            r.set_reveal_child(aberta)
+        salvar_config(self.config)
+
+    def popover_aparencia(self):
+        """Tema e cor de destaque em bolinhas clicáveis, mais navegação e densidade."""
+        caixa = self.margens(spacing=8, margin_top=10, margin_bottom=10, margin_start=10, margin_end=10)
+        caixa.add_css_class('aparencia')
+        curtos = {'sistema': 'Sistema', 'termica': 'Térmica'}
+
+        def grade(titulo, opcoes, acao, colunas):
+            caixa.append(self.rotulo(titulo, 'titulo'))
+            g = Gtk.Grid(column_spacing=2, row_spacing=2, column_homogeneous=True)
+            for i, (chave, (nome, _)) in enumerate(opcoes.items()):
+                bolinha = Gtk.Box(halign=Gtk.Align.CENTER)
+                bolinha.add_css_class('amostra')
+                bolinha.add_css_class(f'amostra-{acao == "tema" and "tema" or "cor"}-{chave}')
+                dentro = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                dentro.append(bolinha)
+                dentro.append(Gtk.Label(label=curtos.get(chave, nome), ellipsize=Pango.EllipsizeMode.END, max_width_chars=9))
+                b = Gtk.ToggleButton(child=dentro, tooltip_text=nome, action_name=f'win.{acao}',
+                                     action_target=GLib.Variant('s', chave))
+                b.add_css_class('escolha')
+                g.attach(b, i % colunas, i // colunas, 1, 1)
+            caixa.append(g)
+
+        grade('Tema', TEMAS, 'tema', 3)
+        grade('Cor de destaque', DESTAQUES, 'destaque', 5)
+        for titulo, opcoes, acao in (('Navegação', NAVEGACOES, 'navegacao'), ('Densidade', DENSIDADES, 'densidade')):
+            caixa.append(self.rotulo(titulo, 'titulo'))
+            linha = Gtk.Box(homogeneous=True)
+            linha.add_css_class('linked')
+            for chave, nome in opcoes.items():
+                linha.append(Gtk.ToggleButton(label=nome, action_name=f'win.{acao}', action_target=GLib.Variant('s', chave)))
+            caixa.append(linha)
+        return Gtk.Popover(child=caixa)
+
+    def aparencia_mudou(self, a, valor):
+        a.set_state(valor)
+        self.config[a.get_name()] = valor.get_string()
+        salvar_config(self.config)
+        if a.get_name() == 'densidade':
+            self.aplicar_densidade()
+            return
+        self.revela_lateral.set_reveal_child(self.config['navegacao'] == 'lateral' and not self.mini)
+        if self.titulo.get_visible_child_name() != 'saudacao':
+            self.titulo.set_visible_child_name(self.titulo_padrao())
+
+    def aplicar_densidade(self):
+        (self.add_css_class if self.config['densidade'] == 'compacta' else self.remove_css_class)('compacta')
+
+    def rolagem(self, modo, rolada):
+        """Registra a rolagem do modo: o cabeçalho ganha uma linha só quando o conteúdo está rolado."""
+        adj = rolada.get_vadjustment()
+        self.rolagens[modo] = adj
+        adj.connect('value-changed', lambda *_: self.sombra_cabecalho())
+        return rolada
+
+    def sombra_cabecalho(self):
+        adj = self.rolagens.get(getattr(self, 'modo', None))
+        (self.cabecalho.add_css_class if adj and adj.get_value() > 0 else self.cabecalho.remove_css_class)('rolado')
+
+    def cascata(self):
+        """Ao abrir a janela os cartões entram um depois do outro; acaba sozinho, nada fica rodando."""
+        duracao = self.duracao_animacoes()
+        if not duracao or self.modo != 'Normal':
+            return
+        self.animacoes_cartoes = []
+        visiveis = [self.cartoes[c]['caixa'] for c in self.config['ordem'] if self.cartoes[c]['caixa'].get_visible()]
+        for i, caixa in enumerate(visiveis):
+            caixa.set_opacity(0)
+            anim = Adw.TimedAnimation.new(caixa, 0, 1, duracao + 120, Adw.PropertyAnimationTarget.new(caixa, 'opacity'))
+            anim.set_easing(Adw.Easing.EASE_OUT_CUBIC)
+            self.animacoes_cartoes.append(anim)   # sem referência o Python recolhe a animação no meio
+            GLib.timeout_add(60 * i + 80, lambda a=anim: a.play() and False)
+
+    def pulsar(self):
+        """Três piscadas no fundo do herói quando a CPU entra na faixa quente."""
+        if self.pulsando or not self.duracao_animacoes():
+            return
+        self.pulsando = 6
+
+        def piscar():
+            self.pulsando -= 1
+            for caixa in (self.caixa_heroi, self.heroi_j):
+                (caixa.add_css_class if self.pulsando % 2 else caixa.remove_css_class)('pulso')
+            return self.pulsando > 0
+        GLib.timeout_add(450, piscar)
+
     # region Páginas
 
     def heroi(self):
@@ -2481,7 +2719,8 @@ class Janela(Adw.ApplicationWindow):
         self.aplicar_ordem()
 
         coluna = Adw.Clamp(maximum_size=640, tightening_threshold=480, child=conteudo)
-        pagina.append(Gtk.ScrolledWindow(child=coluna, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER))
+        pagina.append(self.rolagem('Normal', Gtk.ScrolledWindow(child=coluna, vexpand=True,
+                                                                hscrollbar_policy=Gtk.PolicyType.NEVER)))
         return pagina
 
     def pagina_grafico(self):
@@ -2671,7 +2910,8 @@ class Janela(Adw.ApplicationWindow):
         self.lbl_jogo = self.rotulo('', 'suave')
         jogo.append(self.lbl_jogo)
         resto.insert_child_after(jogo, self.grafico_j)
-        self.resto_jogo = Gtk.ScrolledWindow(child=resto, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.resto_jogo = self.rolagem('Jogo', Gtk.ScrolledWindow(child=resto, vexpand=True,
+                                                                  hscrollbar_policy=Gtk.PolicyType.NEVER))
         conteudo.append(self.resto_jogo)
         return conteudo
 
@@ -2721,7 +2961,8 @@ class Janela(Adw.ApplicationWindow):
                                 and linha.get_child().original.set_reveal_child(not linha.get_child().original.get_reveal_child()))
         self.vazio_logs = Adw.StatusPage(icon_name='emblem-ok-symbolic')
         self.lista_logs.set_placeholder(self.vazio_logs)
-        conteudo.append(Gtk.ScrolledWindow(child=self.lista_logs, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER))
+        conteudo.append(self.rolagem('Logs', Gtk.ScrolledWindow(child=self.lista_logs, vexpand=True,
+                                                                 hscrollbar_policy=Gtk.PolicyType.NEVER)))
         self.lbl_logs = self.rotulo('', 'suave')
         conteudo.append(self.lbl_logs)
         self.logs, self.logs_mostrados = [], []
@@ -3088,6 +3329,8 @@ class Janela(Adw.ApplicationWindow):
     def modo_escolhido(self, botao, modo):
         self.nomes_modo[modo].set_reveal_child(botao.get_active())
         if botao.get_active():
+            self.botoes_lado[modo].set_active(True)
+            self.lbl_nome_modo.set_label(modo)
             self.trocar_modo(modo)
 
     def trocar_modo(self, modo):
@@ -3106,6 +3349,7 @@ class Janela(Adw.ApplicationWindow):
         if modo != 'Normal' and self.btn_organizar.get_active():
             self.btn_organizar.set_active(False)
         self.pilha.set_visible_child_name(modo)
+        self.sombra_cabecalho()
         self.set_default_size(*self.tamanho_do_modo(modo))
         self.config['modo'] = modo
         salvar_config(self.config)
@@ -3311,6 +3555,7 @@ class Janela(Adw.ApplicationWindow):
         self.mini = self.btn_mini.get_active()
         self.resto_jogo.set_visible(not self.mini)
         self.caixa_rodape.set_visible(not self.mini)
+        self.revela_lateral.set_reveal_child(not self.mini and self.config['navegacao'] == 'lateral')
         if self.mini:
             self.set_default_size(340, 1)
         else:
@@ -3771,8 +4016,15 @@ class Janela(Adw.ApplicationWindow):
         cpu, gpu = self.cpu, self.gpu
         texto = f'{cpu}°C' if cpu is not None else '--°C'
         estado = classe(cpu, self.lim['pausa'])
-        for lbl in (self.lbl_cpu, self.lbl_cpu_g, self.lbl_cpu_j, self.barra):
+        for lbl in (self.lbl_cpu, self.lbl_cpu_g, self.lbl_cpu_j, self.barra, self.lbl_lado_temp):
             self.pintar(lbl, ('frio', 'morno', 'quente'), estado)
+        if estado != self.estado_tema:
+            self.estado_tema = estado
+            if self.config['destaque'] == 'termica':   # a cor de destaque acompanha a faixa da CPU
+                self.repintar_tema()
+        if estado == 'quente' and self.estado_antes not in (None, 'quente'):
+            self.pulsar()
+        self.estado_antes = estado
         for caixa in (self.caixa_heroi, self.heroi_j):
             self.pintar(caixa, ('frio-fundo', 'morno-fundo', 'quente-fundo'), f'{estado}-fundo')
         self.mostrar_temperatura(cpu)
@@ -3863,6 +4115,12 @@ class Janela(Adw.ApplicationWindow):
             desde = grupo.desde.get(pid)
             detalhe.set_label(f'por {grupo.motivo.get(pid, "calor")}' + (f' · há {em_pouco(time.time() - desde)}' if desde else ''))
 
+        if self.selos['Normal'].get_label() != str(n):   # muda raramente: só mexe quando muda
+            self.selos['Normal'].set_label(str(n))
+            self.selos['Normal'].set_visible(bool(n))
+            self.selos['Normal'].set_tooltip_text(f'{n} pausado{"s" if n != 1 else ""} pelas contramedidas')
+        jogo = bool(self.protegido and self.jogo_real)
+        self.selos['Jogo'].set_visible(jogo)
         if self.modo == 'Normal':
             texto_estado, estilo = ESTADOS_CPU[estado]
             self.pil_cpu.set_label(texto_estado)
