@@ -2,6 +2,13 @@
 
 As versões seguem os dias do [plano](docs/plano.md). O detalhe de cada mudança está no histórico do git.
 
+## [1.3.1]
+
+### Adicionado
+- Modo **Shaders** (no Jogo e no modo de energia): CPU até 3,0 GHz, EPP equilibrado e GPU automática. Na GPU integrada, CPU e GPU dividem energia e calor; conter a CPU sobra mais para o shader.
+- Insights: jogando na bateria, GPU no máximo com a CPU quente (sugere o Shaders) e GPU no máximo com duas telas ligadas.
+- FPS do MangoHud de jogos em Flatpak (config em `~/.var/app/<id>/config/MangoHud`); entre os logs vivos, o do jogo (java) ganha do launcher.
+
 ## [1.3.0]
 
 ### Mudado

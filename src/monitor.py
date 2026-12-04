@@ -392,6 +392,8 @@ PERFIS = {
     'equilibrado': ('Equilibrado', 'balance_performance', None, 'auto'),
     'economia': ('Economia', 'balance_power', 3000, 'low'),
     'maxima': ('Economia máxima', 'power', 2000, 'low'),
+    # CPU contida e GPU livre: na GPU integrada os dois dividem energia e calor, e shader pesado vive da GPU
+    'shaders': ('Shaders', 'balance_performance', 3000, 'auto'),
 }
 EPP_PT = {'performance': 'desempenho', 'balance_performance': 'equilibrado', 'balance_power': 'economia',
           'power': 'economia máxima', 'default': 'padrão'}
@@ -437,8 +439,13 @@ _fps_cache = {'pasta': None, 'lido': 0.0, 'valor': None}
 
 
 def pasta_mangohud():
-    """output_folder do MangoHud.conf: é lá que ele grava o CSV com o FPS de cada jogo."""
-    for conf in (os.path.expanduser('~/.config/MangoHud/MangoHud.conf'),):
+    """output_folder do MangoHud.conf: é lá que ele grava o CSV com o FPS de cada jogo.
+    Jogo em Flatpak lê a config de dentro da própria pasta (~/.var/app/<id>/config/MangoHud)."""
+    flatpaks = os.path.expanduser('~/.var/app')
+    confs = [os.path.expanduser('~/.config/MangoHud/MangoHud.conf')]
+    if os.path.isdir(flatpaks):
+        confs += [os.path.join(flatpaks, a, 'config/MangoHud/MangoHud.conf') for a in sorted(os.listdir(flatpaks))]
+    for conf in confs:
         for linha in (_ler(conf, '') or '').splitlines():
             chave, _, valor = linha.partition('=')
             if chave.strip() == 'output_folder' and valor.strip():
@@ -458,7 +465,9 @@ def fps_mangohud(agora=None):
         return None
     try:
         csvs = [os.path.join(pasta, n) for n in os.listdir(pasta) if n.endswith('.csv')]
-        novo = max(csvs, key=os.path.getmtime) if csvs else None
+        # o launcher também pode gravar um log: entre os vivos, o do jogo (java) ganha
+        novo = max(csvs, key=lambda c: (agora - os.path.getmtime(c) <= 5, 'java' in os.path.basename(c),
+                                        os.path.getmtime(c))) if csvs else None
         if not novo or agora - os.path.getmtime(novo) > 5:
             return None
         with open(novo, 'rb') as f:
@@ -476,8 +485,11 @@ def fps_mangohud(agora=None):
     return _fps_cache['valor']
 
 
-def insight(cpu, pausa, uso_gpu=None, cpu_jogo=None, nivel_freio=0, mhz_freio=None, ram=0, fps=None, hz=None):
+def insight(cpu, pausa, uso_gpu=None, cpu_jogo=None, nivel_freio=0, mhz_freio=None, ram=0, fps=None, hz=None,
+            na_bateria=False, telas=1, modo_jogo=None):
     """Uma frase só, a mais útil agora: o que está segurando o desempenho (ou que está tudo folgado)."""
+    if na_bateria:
+        return 'Na bateria: o TLP limita CPU e GPU e o shader roda bem abaixo do normal. Ligue na tomada'
     if nivel_freio and mhz_freio:
         return f'CPU limitada a {ghz(mhz_freio)} pelo throttle: o FPS pode cair. Ventile o notebook ou use o Silencioso'
     if cpu is not None and cpu >= pausa - 4:
@@ -487,6 +499,11 @@ def insight(cpu, pausa, uso_gpu=None, cpu_jogo=None, nivel_freio=0, mhz_freio=No
     if fps and hz and fps >= hz - 1:
         return f'FPS no teto da tela ({hz} Hz): sobra desempenho. O Silencioso deixa mais frio sem perder quadros'
     if uso_gpu is not None and uso_gpu >= 95:
+        if modo_jogo != 'shaders' and cpu is not None and cpu >= pausa - 12:
+            return (f'GPU no máximo ({uso_gpu}%) e CPU a {cpu}°: o modo Shaders segura a CPU e '
+                    'deixa energia e calor para a GPU')
+        if telas > 1:
+            return f'GPU no máximo ({uso_gpu}%) com {telas} telas ligadas: desligar a do notebook alivia a memória da GPU'
         return f'GPU no máximo ({uso_gpu}%): o gargalo é a placa de vídeo. Baixar resolução ou sombras rende mais FPS'
     if uso_gpu is not None and cpu_jogo is not None and cpu_jogo >= 90 and uso_gpu < 70:
         return f'GPU folgada ({uso_gpu}%) e o jogo puxando {cpu_jogo:.0f}% de CPU: o gargalo é a CPU'
@@ -500,6 +517,8 @@ MODOS_JOGO = {
     'nenhum': ('Não mexer', None, 'Fica o modo de energia de agora. O Sense8 só vigia e protege o jogo.'),
     'economia': ('Silencioso', 'economia', 'CPU até 3,0 GHz · EPP economia · GPU em nível baixo. '
                  'Menos calor e ventoinha, uns quadros a menos.'),
+    'shaders': ('Shaders', 'shaders', 'CPU até 3,0 GHz · EPP equilibrado · GPU automática. A CPU esfria e sobra '
+                'energia e calor para a GPU: o melhor para shader pesado na GPU integrada.'),
     'equilibrado': ('Equilibrado', 'equilibrado', 'CPU sem limite · EPP equilibrado · GPU automática. '
                     'O meio-termo para a maioria dos jogos.'),
     'desempenho': ('Turbo', 'desempenho', 'CPU sem limite · EPP desempenho · GPU automática. '
@@ -4489,9 +4508,12 @@ class Janela(Adw.ApplicationWindow):
             self.uso_gpu = gpu_uso()
             jogo = self.procs.get(self.protegido)
             hz = self.hz_da_tela()
+            b = bateria() if _BAT else None
             self.lbl_insight.set_label('💡 ' + insight(self.cpu, self.lim['pausa'], self.uso_gpu, jogo.cpu if jogo else None,
                                                      self.freio.nivel, FREIO_MHZ[self.freio.nivel], self.ram,
-                                                     self.fps, hz))
+                                                     self.fps, hz, na_bateria=bool(b and b['status'] == 'Discharging'),
+                                                     telas=self.get_display().get_monitors().get_n_items(),
+                                                     modo_jogo=self.config['modo_jogo']))
             texto_p, estilo_p = self.previsao()
             self.pil_previsao_j.set_label(texto_p)
             self.pintar(self.pil_previsao_j, PILULAS, estilo_p)

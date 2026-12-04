@@ -25,7 +25,7 @@ EXIBICOES = {'cpu': 'Só a CPU', 'cpu_gpu': 'CPU e GPU', 'cpu_ram': 'CPU e RAM',
              'icone': 'Só o ícone'}
 MODOS = ['Principal', 'Jogo', 'Logs']   # o app traduz Principal para o modo Normal
 ENERGIA = {'desligado': 'Só o TLP', 'auto': 'Automático', 'desempenho': 'Desempenho', 'equilibrado': 'Equilibrado',
-           'economia': 'Economia', 'maxima': 'Economia máxima'}
+           'economia': 'Economia', 'maxima': 'Economia máxima', 'shaders': 'Shaders'}
 ESTADOS = {'frio': 'tranquila', 'morno': 'aquecendo', 'quente': 'quente'}
 
 

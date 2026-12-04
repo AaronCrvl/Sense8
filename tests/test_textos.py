@@ -36,6 +36,10 @@ class TestTextos(unittest.TestCase):
         self.assertIn('gargalo é a CPU', m.insight(70, 84, uso_gpu=40, cpu_jogo=120))
         self.assertIn('teto da tela', m.insight(70, 84, fps=60, hz=60))
         self.assertTrue(m.insight(60, 84).startswith('Tudo folgado'))
+        self.assertIn('tomada', m.insight(70, 84, uso_gpu=99, na_bateria=True))
+        self.assertIn('modo Shaders', m.insight(78, 84, uso_gpu=99, modo_jogo='turbo'))
+        self.assertIn('placa de vídeo', m.insight(78, 84, uso_gpu=99, modo_jogo='shaders'))
+        self.assertIn('2 telas', m.insight(60, 84, uso_gpu=99, telas=2))
 
     def test_medidores_de_texto(self):
         self.assertEqual(m.barra_texto(50, 10), '━━━━━<span alpha="35%">─────</span>')
