@@ -119,24 +119,35 @@ PERIODOS = {'Desde que ligou': ['-b'], 'Últimas 24 h': ['--since', '-24h'], 'Ú
 # só o que importa para quem usa o notebook; o resto do journal fica escondido
 # (categoria, ícone, padrão, texto; {x} é o nome capturado)
 REGRAS_LOG = [(c, i, re.compile(p), t) for c, i, p, t in [
-    ('Memória', 'dialog-warning-symbolic', r'Out of memory: Killed process \d+ \((?P<x>[^)]+)\)', 'Memória esgotada: o sistema encerrou {x}'),
-    ('Memória', 'dialog-warning-symbolic', r'oom-kill.*task=(?P<x>[^,]+)', 'Memória esgotada: o sistema encerrou {x}'),
-    ('Apps', 'dialog-error-symbolic', r'Process \d+ \((?P<x>[^)]+)\) of user \d+ dumped core', '{x} fechou com erro'),
-    ('Apps', 'dialog-error-symbolic', r'(?P<x>[\w.-]+)\[\d+\]: segfault at', '{x} travou'),
+    ('Memória', 'dialog-warning-symbolic', r'Out of memory: Killed process \d+ \((?P<x>[^)]+)\)', 'OOM kill: o kernel encerrou {x}'),
+    ('Memória', 'dialog-warning-symbolic', r'oom-kill.*task=(?P<x>[^,]+)', 'OOM kill: o kernel encerrou {x}'),
+    ('Memória', 'dialog-warning-symbolic', r'(?i)earlyoom|systemd-oomd.*[Kk]illed (?P<x>\S+)', 'OOM kill (userspace): {x} encerrado'),
+    ('Apps', 'dialog-error-symbolic', r'Process \d+ \((?P<x>[^)]+)\) of user \d+ dumped core', 'Parada de aplicação: {x} (core dump)'),
+    ('Apps', 'dialog-error-symbolic', r'(?P<x>[\w.-]+)\[\d+\]: segfault at', 'Parada de aplicação: {x} (segfault)'),
+    ('Apps', 'dialog-error-symbolic', r'(?P<x>[\w.-]+)\[\d+\]: (?:general protection|trap invalid opcode)',
+     'Parada de aplicação: {x} (proteção de memória)'),
+    ('Apps', 'dialog-error-symbolic', r'(?i)(?P<x>[\w.-]+) is not responding|App (?P<y>\S+) not responding',
+     'Aplicação sem resposta: {x}'),
+    ('Sistema', 'dialog-error-symbolic', r'(?i)task (?P<x>[\w.:/-]+):\d+ blocked for more than \d+ seconds',
+     'Processo travado em I/O no kernel (hung task): {x}'),
+    ('Sistema', 'dialog-error-symbolic', r'(?i)soft lockup.*\[(?P<x>[^:\]]+)', 'Soft lockup no kernel: {x}'),
     ('Temperatura', 'dialog-warning-symbolic', r'(?i)temperature above threshold|cpu clock throttled|thermal.*critical',
-     'A CPU foi limitada por temperatura'),
-    ('Vídeo', 'video-display-symbolic', r'(?i)amdgpu.*(ring \S+ timeout|gpu reset|page fault)', 'A placa de vídeo travou ou reiniciou'),
+     'Throttle térmico da CPU pelo firmware'),
+    ('Vídeo', 'video-display-symbolic', r'(?i)amdgpu.*(ring \S+ timeout|gpu reset|page fault)', 'GPU reset / timeout no amdgpu'),
     ('Disco', 'drive-harddisk-symbolic', r'(?i)i/o error|ext4-fs error|btrfs error|nvme\d.*(timeout|reset)',
-     'Erro de leitura ou gravação no disco'),
+     'Erro de I/O no disco'),
     ('USB', 'media-removable-symbolic', r'(?i)usb \S+: (device descriptor read.*error|device not accepting address|over-current)',
-     'Um dispositivo USB não foi reconhecido'),
+     'USB: o dispositivo não enumerou'),
     ('Energia', 'battery-level-40-symbolic', r'(?i)battery.*(critical|low)|critical.*battery', 'Bateria em nível crítico'),
     ('Energia', 'weather-clear-night-symbolic', r"Entering sleep state|System is going to sleep|Suspending system",
-     'O notebook entrou em suspensão'),
-    ('Energia', 'weather-clear-night-symbolic', r'System returned from sleep', 'O notebook voltou da suspensão'),
-    ('Serviços', 'system-run-symbolic', r'^(?P<x>[\w@.-]+?)(\.service)?: Failed with result', 'O serviço {x} falhou'),
-    ('Rede', 'network-wireless-symbolic', r'(?i)device \((?P<x>wl\w+)\).*activation.*failed', 'Falha ao conectar no Wi-Fi ({x})'),
+     'Suspend: o notebook entrou em suspensão'),
+    ('Energia', 'weather-clear-night-symbolic', r'System returned from sleep', 'Resume: o notebook voltou da suspensão'),
+    ('Serviços', 'system-run-symbolic', r'^(?P<x>[\w@.-]+?)(\.service)?: Failed with result', 'Falha de serviço: {x}'),
+    ('Serviços', 'system-run-symbolic', r'^(?P<x>snap\.[\w.-]+?)(\.service)?: Main process exited, code=(killed|dumped)',
+     'Parada de aplicação: {x}'),
+    ('Rede', 'network-wireless-symbolic', r'(?i)device \((?P<x>wl\w+)\).*activation.*failed', 'Falha de conexão Wi-Fi ({x})'),
 ]]
+OUTROS_LOG = ('Outros', 'dialog-information-symbolic')   # erros (prioridade ≤ 3) que não bateram com nenhuma regra
 
 # contramedidas
 PAUSA, RETOMA, SEGUNDOS, MAX_PAUSADOS = 84, 72, 10, 3
@@ -241,6 +252,15 @@ levelbar.fina trough { min-height: 6px; }
 .info-titulo { font-weight: 700; }
 .info-valor { font-weight: 700; font-feature-settings: "tnum"; }
 .btn-cabecalho.ligado { color: DESTAQUE; }
+.mono { font-family: "DejaVu Sans Mono", monospace; font-feature-settings: "tnum"; }
+.medidor { font-size: 15px; }
+.medidor-nome { font-size: 11px; font-weight: 700; opacity: 0.55; min-width: 36px; }
+.medidor-valor { font-size: 15px; font-weight: 600; font-feature-settings: "tnum"; }
+.jogo-status { font-size: 13px; }
+.insight { padding: 8px 12px; border-radius: 14px; background-color: alpha(DESTAQUE, 0.10); }
+.modo-jogo button { padding: 2px 10px; min-height: 28px; }
+.log-origem { font-family: monospace; font-size: 11px; padding: 1px 8px; border-radius: 999px;
+              background-color: alpha(currentColor, 0.07); opacity: 0.8; }
 .legenda-cpu { color: #e38c59; font-weight: 700; font-size: 12px; margin: 0 6px; }
 .legenda-gpu { color: #789ef2; font-weight: 700; font-size: 12px; }
 .legenda-gpu:not(:checked) { opacity: 0.45; }
@@ -402,6 +422,147 @@ def gpu_agora():
         if nivel:
             return nivel
     return 'auto'
+
+
+def gpu_uso():
+    """% de ocupação da GPU (amdgpu expõe no /sys); None se a placa não informa."""
+    for card in sorted(os.listdir('/sys/class/drm')) if os.path.isdir('/sys/class/drm') else []:
+        v = _ler(f'/sys/class/drm/{card}/device/gpu_busy_percent')
+        if v and v.isdigit():
+            return int(v)
+    return None
+
+
+_fps_cache = {'pasta': None, 'lido': 0.0, 'valor': None}
+
+
+def pasta_mangohud():
+    """output_folder do MangoHud.conf: é lá que ele grava o CSV com o FPS de cada jogo."""
+    for conf in (os.path.expanduser('~/.config/MangoHud/MangoHud.conf'),):
+        for linha in (_ler(conf, '') or '').splitlines():
+            chave, _, valor = linha.partition('=')
+            if chave.strip() == 'output_folder' and valor.strip():
+                return os.path.expanduser(valor.strip())
+    return None
+
+
+def fps_mangohud(agora=None):
+    """(fps, app) do CSV mais novo do MangoHud, se ele foi escrito nos últimos 5 s; senão None.
+    Não existe FPS por app no Linux sem algo dentro do jogo: o MangoHud é esse algo, o Sense8 só lê o que ele grava."""
+    agora = agora or time.time()
+    if agora - _fps_cache['lido'] < 2:
+        return _fps_cache['valor']
+    _fps_cache['lido'], _fps_cache['valor'] = agora, None
+    pasta = pasta_mangohud()
+    if not pasta or not os.path.isdir(pasta):
+        return None
+    try:
+        csvs = [os.path.join(pasta, n) for n in os.listdir(pasta) if n.endswith('.csv')]
+        novo = max(csvs, key=os.path.getmtime) if csvs else None
+        if not novo or agora - os.path.getmtime(novo) > 5:
+            return None
+        with open(novo, 'rb') as f:
+            cabeca = f.read(2000).decode(errors='replace').splitlines()
+            f.seek(max(0, os.path.getsize(novo) - 400))
+            fim = f.read().decode(errors='replace').splitlines()
+        colunas = next((l.split(',') for l in cabeca if l.startswith('fps,')), None)
+        if not colunas or not fim:
+            return None
+        valor = float(fim[-1].split(',')[colunas.index('fps')])
+        app = os.path.basename(novo).rsplit('_', 2)[0]
+        _fps_cache['valor'] = (round(valor), app)
+    except (OSError, ValueError, IndexError):
+        pass
+    return _fps_cache['valor']
+
+
+def insight(cpu, pausa, uso_gpu=None, cpu_jogo=None, nivel_freio=0, mhz_freio=None, ram=0, fps=None, hz=None):
+    """Uma frase só, a mais útil agora: o que está segurando o desempenho (ou que está tudo folgado)."""
+    if nivel_freio and mhz_freio:
+        return f'CPU limitada a {ghz(mhz_freio)} pelo throttle: o FPS pode cair. Ventile o notebook ou use o Silencioso'
+    if cpu is not None and cpu >= pausa - 4:
+        return f'Perto do limite: em {pausa - 4}°C o throttle entra e segura a CPU'
+    if ram >= 88:
+        return f'RAM em {ram:.0f}%: o jogo pode engasgar ao carregar. Feche abas ou pause uma distração'
+    if fps and hz and fps >= hz - 1:
+        return f'FPS no teto da tela ({hz} Hz): sobra desempenho. O Silencioso deixa mais frio sem perder quadros'
+    if uso_gpu is not None and uso_gpu >= 95:
+        return f'GPU no máximo ({uso_gpu}%): o gargalo é a placa de vídeo. Baixar resolução ou sombras rende mais FPS'
+    if uso_gpu is not None and cpu_jogo is not None and cpu_jogo >= 90 and uso_gpu < 70:
+        return f'GPU folgada ({uso_gpu}%) e o jogo puxando {cpu_jogo:.0f}% de CPU: o gargalo é a CPU'
+    if cpu is None:
+        return 'Medindo…'
+    return f'Tudo folgado: CPU {cpu}°' + (f', GPU {uso_gpu}% ocupada' if uso_gpu is not None else '')
+
+
+# o que cada modo de jogo muda, para mostrar antes de escolher
+MODOS_JOGO = {
+    'nenhum': ('Não mexer', None, 'Fica o modo de energia de agora. O Sense8 só vigia e protege o jogo.'),
+    'economia': ('Silencioso', 'economia', 'CPU até 3,0 GHz · EPP economia · GPU em nível baixo. '
+                 'Menos calor e ventoinha, uns quadros a menos.'),
+    'equilibrado': ('Equilibrado', 'equilibrado', 'CPU sem limite · EPP equilibrado · GPU automática. '
+                    'O meio-termo para a maioria dos jogos.'),
+    'desempenho': ('Turbo', 'desempenho', 'CPU sem limite · EPP desempenho · GPU automática. '
+                   'Máximo de FPS, mas esquenta mais rápido e o throttle pode entrar antes.'),
+}
+
+BLOCOS = ' ▁▂▃▄▅▆▇█'
+
+
+def faisca(valores, minimo=None, maximo=None):
+    """Linha de blocos ▁▂▃▅▇ dos valores, cada um com a cor da faixa dele (markup do Pango).
+    A escala acompanha os próprios valores (com pelo menos 15° de altura), para o desenho ter forma."""
+    if minimo is None and valores:
+        minimo = min(valores) - 3
+        maximo = max(max(valores) + 1, minimo + 15)
+    minimo, maximo = minimo or 40, maximo or 100
+    partes = []
+    for v in valores:
+        i = 1 + round((min(max(v, minimo), maximo) - minimo) / (maximo - minimo) * (len(BLOCOS) - 2))
+        partes.append(f'<span foreground="{COR_TERMICA[classe(v)]}">{BLOCOS[i]}</span>')
+    return ''.join(partes)
+
+
+def barra_texto(valor, largura=24, maximo=100, cor=None):
+    """━━━━━━╸──── com a parte cheia na cor dada."""
+    cheio = max(0.0, min(1.0, valor / maximo)) * largura
+    inteiro = int(cheio)
+    ponta = '╸' if cheio - inteiro >= 0.5 and inteiro < largura else ''
+    resto = largura - inteiro - len(ponta)
+    corpo = '━' * inteiro + ponta
+    corpo = f'<span foreground="{cor}">{corpo}</span>' if cor and corpo else corpo
+    return f'{corpo}<span alpha="35%">{"─" * resto}</span>'
+
+
+# guarda.log → linguagem de dev (o arquivo continua igual; só a leitura muda)
+TRADUCOES_EVENTO = [
+    (re.compile(r'^freio subiu para (?P<a>.+?) a (?P<t>\d+)°C(?P<r>.*)$'), 'CPU throttle: limite {a} a {t}°C{r}'),
+    (re.compile(r'^freio (?:desceu|soltou) para sem limite a (?P<t>\d+)°C(?P<r>.*)$'), 'CPU throttle removido a {t}°C{r}'),
+    (re.compile(r'^freio (?:desceu|soltou) para (?P<a>.+?) a (?P<t>\d+)°C(?P<r>.*)$'), 'CPU throttle aliviado: limite {a} a {t}°C{r}'),
+    (re.compile(r'^pausou (?P<n>.+?) \(pid (?P<p>\d+)\)(?P<r>.*)$'), 'Parada de processo: {n} (pid {p}, SIGSTOP){r}'),
+    (re.compile(r'^retomou (?P<n>.+?) \(pid (?P<p>\d+)\)(?P<r>.*)$'), 'Processo retomado: {n} (pid {p}, SIGCONT){r}'),
+    (re.compile(r'^memória baixa: (?P<x>.*)$'), 'Pressão de memória: {x}'),
+    (re.compile(r'^ALERTA (?P<x>.*)$'), 'Alerta: {x}'),
+    (re.compile(r'^PAUSADO após (?P<s>\d+)s acima de (?P<l>\d+)°C, agora (?P<t>\d+)°C \((?P<n>\d+) processos\)$'),
+     'Guarda da sessão: parada de {n} processo(s) (SIGSTOP) a {t}°C, {s} s acima de {l}°C'),
+    (re.compile(r'^RETOMADO a (?P<t>\d+)°C$'), 'Guarda da sessão: processos retomados (SIGCONT) a {t}°C'),
+    (re.compile(r'^reiniciou para liberar memória (?P<x>.*)$'), 'Sense8 reiniciado para liberar memória {x}'),
+    (re.compile(r'^soneca (?P<x>.*)$'), 'Soneca das contramedidas {x}'),
+]
+
+
+def traduzir_evento(texto):
+    for padrao, modelo in TRADUCOES_EVENTO:
+        achou = padrao.match(texto)
+        if achou:
+            r = achou.groupdict().get('r')
+            if r is not None:   # ", travado em loop" / " a 86°C" viram um complemento depois de " · "
+                r = r.strip().lstrip(',:').strip()
+                achou_d = {**achou.groupdict(), 'r': f' · {r}' if r else ''}
+            else:
+                achou_d = achou.groupdict()
+            return modelo.format(**achou_d)
+    return texto
 
 
 def ghz(mhz):
@@ -727,30 +888,58 @@ def iniciar_com_sistema(ligar, arquivo=None):
         os.remove(arquivo)
 
 
+def origem_log(d):
+    """Quem disparou: snap, flatpak, app da sessão, serviço ou o kernel."""
+    for campo in ('_SYSTEMD_USER_UNIT', '_SYSTEMD_UNIT'):
+        unidade = d.get(campo)
+        if not isinstance(unidade, str) or unidade in ('init.scope', 'user@1000.service'):
+            continue
+        if unidade.startswith('snap.'):
+            return f'snap {unidade.split(".")[1]}'
+        achou = re.match(r'app-(?:flatpak-)?(?:gnome-)?(?P<a>[\w.-]+?)(?:-\d+)?\.scope$', unidade)
+        if achou:
+            return ('flatpak ' if 'flatpak' in unidade else '') + achou['a'].rsplit('.', 1)[-1]
+        if unidade.endswith('.service') and not unidade.startswith(('session-', 'user@')):
+            return unidade[:-8]
+    ident = d.get('SYSLOG_IDENTIFIER') or d.get('_COMM')
+    return ident if isinstance(ident, str) and ident else 'desconhecido'
+
+
 def classificar_logs(linhas):
-    """Fica só com o que bate com REGRAS_LOG; junta repetidos (contagem e última vez)."""
-    juntos = {}
+    """Fica com o que bate com REGRAS_LOG e com os erros de verdade (prioridade ≤ 3) que não batem com nenhuma;
+    junta repetidos (contagem e última vez) e guarda quem disparou cada um."""
+    juntos, vistos = {}, set()
     for linha in linhas:
         try:
             d = json.loads(linha)
         except ValueError:
             continue
         msg = d.get('MESSAGE')
-        if not isinstance(msg, str):
+        if not isinstance(msg, str) or (d.get('__REALTIME_TIMESTAMP'), msg) in vistos:   # as consultas se sobrepõem
             continue
+        vistos.add((d.get('__REALTIME_TIMESTAMP'), msg))
+        origem = origem_log(d)
+        achado = None
         for categoria, icone, padrao, texto in REGRAS_LOG:
             achou = padrao.search(msg)
             if achou:
-                x = (achou.groupdict().get('x') or '').strip() or d.get('SYSLOG_IDENTIFIER') or d.get('_COMM') or 'um app'
-                frase = texto.format(x=x)
-                momento = int(d.get('__REALTIME_TIMESTAMP', '0')) / 1e6
-                e = juntos.setdefault((categoria, frase), {'categoria': categoria, 'icone': icone, 'texto': frase,
-                                                           'vezes': 0, 'ultima': 0, 'original': msg[:300]})
-                e['vezes'] += 1
-                if momento >= e['ultima']:
-                    e['ultima'], e['original'] = momento, msg[:300]
+                g = achou.groupdict()
+                x = (g.get('x') or g.get('y') or '').strip() or origem or 'um app'
+                achado = categoria, icone, texto.format(x=x)
                 break
-    return sorted(juntos.values(), key=lambda e: -e['ultima'])[:80]
+        if achado is None and str(d.get('PRIORITY', '9')) in ('0', '1', '2', '3') and origem != 'desconhecido':
+            curta = re.sub(r'\s+', ' ', msg).strip()
+            achado = (*OUTROS_LOG, f'Erro em {origem}: {curta[:90]}{"…" if len(curta) > 90 else ""}')
+        if achado is None:
+            continue
+        categoria, icone, frase = achado
+        momento = int(d.get('__REALTIME_TIMESTAMP', '0')) / 1e6
+        e = juntos.setdefault((categoria, frase), {'categoria': categoria, 'icone': icone, 'texto': frase, 'origem': origem,
+                                                   'vezes': 0, 'ultima': 0, 'original': msg[:300]})
+        e['vezes'] += 1
+        if momento >= e['ultima']:
+            e['ultima'], e['original'], e['origem'] = momento, msg[:300], origem
+    return sorted(juntos.values(), key=lambda e: -e['ultima'])[:120]
 
 
 def quando(t):
@@ -768,18 +957,16 @@ def evento(linha):
     hora, _, resto = linha.partition(' ')
     if resto.startswith('MONITOR '):
         resto = resto[len('MONITOR '):]
-    primeira, _, depois = resto.partition(' ')
-    if primeira.isupper():
-        primeira = primeira.capitalize()
-    texto = f'{primeira[:1].upper()}{primeira[1:]} {depois}'.strip()
+    texto = traduzir_evento(resto.strip())
+    texto = f'{texto[:1].upper()}{texto[1:]}'
     minusculo = texto.lower()
-    if 'paus' in minusculo:
+    if 'parada' in minusculo:
         icone = 'media-playback-pause-symbolic'
-    elif 'retom' in minusculo:
+    elif 'retomad' in minusculo:
         icone = 'media-playback-start-symbolic'
     elif 'alerta' in minusculo or 'memória' in minusculo:
         icone = 'dialog-warning-symbolic'
-    elif 'freio' in minusculo:
+    elif 'throttle' in minusculo:
         icone = 'power-profile-power-saver-symbolic'
     else:
         icone = 'dialog-information-symbolic'
@@ -1109,7 +1296,7 @@ def ler_config():
               'segundo_plano': True, 'avisou_segundo_plano': False, 'bandeja': True,
               'animacoes': 'completas', 'transicao': 'deslizar', 'periodo_logs': 'Desde que ligou',
               'energia': False, 'perfil': 'auto', 'detalhes_heroi': False,
-              'grafico_gpu': True, 'grafico_eventos': True, 'turbo_jogo': False, 'som_jogo': True, 'tamanhos': {},
+              'grafico_gpu': True, 'grafico_eventos': True, 'turbo_jogo': False, 'modo_jogo': None, 'som_jogo': True, 'tamanhos': {},
               'nunca_pausar': [], 'aviso_bateria': True, 'aviso_componentes': True, 'aviso_loop': True, 'ocultos': [],
               'navegacao': 'lateral', 'lateral_aberta': False, 'densidade': 'confortavel',
               'gaveta': False, 'subaba': 'hoje'}
@@ -1128,6 +1315,8 @@ def ler_config():
     padrao['ocultos'] = [c for c in padrao['ocultos'] if c in CARTOES]
     padrao['limites'] = {k: int(padrao['limites'].get(k, v[0])) for k, v in LIMITES.items()}
     padrao['modo'] = APELIDOS_MODO.get(padrao['modo'], padrao['modo'])   # Normal e Gráfico viraram o Principal
+    if padrao['modo_jogo'] not in MODOS_JOGO:   # a chave Turbo virou um seletor de modos
+        padrao['modo_jogo'] = 'desempenho' if padrao['turbo_jogo'] else 'nenhum'
     return padrao
 
 
@@ -1459,11 +1648,11 @@ def cor_temp(v):
 def cor_evento(texto):
     """Classe de cor de um evento do guarda.log: pausa vermelha, retomada verde, freio e alerta âmbar."""
     t = texto.lower()
-    if 'retom' in t or 'soltou' in t or 'desceu' in t:
+    if 'retom' in t or 'removido' in t or 'aliviado' in t:
         return 'frio'
-    if 'paus' in t:
+    if 'paus' in t or 'parada' in t:
         return 'quente'
-    return 'morno' if any(x in t for x in ('alerta', 'freio', 'memória', 'soneca')) else None
+    return 'morno' if any(x in t for x in ('alerta', 'throttle', 'freio', 'memória', 'soneca')) else None
 
 
 class FaixaDia(Gtk.DrawingArea):
@@ -1682,6 +1871,7 @@ class Janela(Adw.ApplicationWindow):
         self.gpus = deque(maxlen=HISTORICO)
         self.sessao, self.mini, self.avisou_som, self.ultimo_arquivo = None, False, False, None
         self.linhas_distracao, self.chave_distracoes = [], None
+        self.fps, self.uso_gpu = None, None
         self.detalhes_pausados = []
         self.lim = self.config['limites']
         self.mem_baixa = Sustentado(lambda m: m[0] < MEM_MIN or m[1] >= PSI_MAX, MEM_SEGUNDOS)
@@ -1914,8 +2104,7 @@ class Janela(Adw.ApplicationWindow):
 
     def repintar_tema(self):
         aplicar_tema(self.config['tema'], self.config['destaque'], self.estado_tema)
-        for g in (self.grafico_g, self.grafico_j):
-            g.queue_draw()
+        self.grafico_g.queue_draw()
 
     def segundo_plano_mudou(self, a, valor):
         a.set_state(valor)
@@ -2193,7 +2382,6 @@ class Janela(Adw.ApplicationWindow):
         self.mem_baixa.condicao = lambda m: m[0] < lim['memoria'] or m[1] >= PSI_MAX
         self.grafico_g.linhas = (80, lim['pausa'], lim['limite'])
         Grafico.faixas = (lim['retoma'], lim['pausa'])
-        self.grafico_j.linhas = (80, lim['limite'])
         self.zonas.lim = dict(lim)
         self.zonas.queue_draw()
         self.lbl_limites.set_label(f'Cores: verde abaixo de {lim["pausa"] - 8}°C, âmbar até {lim["pausa"] - 1}°C, '
@@ -2535,7 +2723,7 @@ class Janela(Adw.ApplicationWindow):
 
         conteudo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.subabas = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vhomogeneous=False,
-                                 interpolate_size=True)
+                                 interpolate_size=True, hhomogeneous=False)
         seletor = Gtk.StackSwitcher(stack=self.subabas, halign=Gtk.Align.START)
         seletor.add_css_class('subabas')
         conteudo.append(seletor)
@@ -2762,33 +2950,29 @@ class Janela(Adw.ApplicationWindow):
         guarda.append(linha)
 
     def pagina_jogo(self):
-        conteudo = self.margens(margin_top=6)
+        """Feito para rodar sozinho: medidores de texto que se mexem a cada leitura, um insight e o modo.
+        O resto (sessão, distrações, qual jogo, som) mora na gaveta."""
+        conteudo = self.margens(margin_top=6, spacing=10)
         heroi = Gtk.Box(spacing=12)
         heroi.add_css_class('heroi')
+        heroi.add_css_class('compacto')
         self.heroi_j = heroi
-        self.lbl_humor_j = Gtk.Label(label='😊', valign=Gtk.Align.CENTER)   # no jogo, o rosto vem antes de tudo
-        self.lbl_humor_j.add_css_class('humor-jogo')
+        self.lbl_humor_j = Gtk.Label(label='😊', valign=Gtk.Align.CENTER)
+        self.lbl_humor_j.add_css_class('humor-grande')
         heroi.append(self.lbl_humor_j)
-        meio = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
-        self.lbl_cpu_j = self.rotulo('--°C', 'media')
-        self.lbl_cpu_j.set_wrap(False)
-        meio.append(self.lbl_cpu_j)
-        self.lbl_sessao_j = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
-        self.lbl_sessao_j.add_css_class('suave')
-        meio.append(self.lbl_sessao_j)
+        self.lbl_cpu_j = Gtk.Label(label='--°C', valign=Gtk.Align.CENTER)
+        self.lbl_cpu_j.add_css_class('temp-principal')
+        heroi.append(self.lbl_cpu_j)
+        meio = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True, valign=Gtk.Align.CENTER)
+        self.lbl_status_j = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        self.lbl_status_j.add_css_class('jogo-status')
+        meio.append(self.lbl_status_j)
         self.pil_previsao_j = self.pilula()
         self.pil_previsao_j.set_halign(Gtk.Align.START)
-        self.pil_previsao_j.set_margin_top(4)
         self.pil_previsao_j.set_tooltip_text('Previsão pela inclinação do último minuto')
         meio.append(self.pil_previsao_j)
         heroi.append(meio)
-        lado = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER)
-        caixa, self.lbl_gpu_j = self.chip('GPU')
-        lado.append(caixa)
-        caixa, self.lbl_ram_j = self.chip('RAM')
-        lado.append(caixa)
-        heroi.append(lado)
-        self.btn_mini = Gtk.ToggleButton(icon_name='view-pin-symbolic', valign=Gtk.Align.START,
+        self.btn_mini = Gtk.ToggleButton(icon_name='view-pin-symbolic', valign=Gtk.Align.CENTER,
                                          tooltip_text='Modo mini: só a temperatura, sempre por cima do jogo (Ctrl+M)')
         self.btn_mini.add_css_class('flat')
         self.btn_mini.add_css_class('circular')
@@ -2796,38 +2980,109 @@ class Janela(Adw.ApplicationWindow):
         heroi.append(self.btn_mini)
         conteudo.append(heroi)
 
-        # o resto rola; no modo mini some tudo e fica só o herói
-        resto = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        self.grafico_j = Grafico(self.historico, PONTOS, 60, (80, LIMITE), self.horas, extra=self.gpus)
-        self.grafico_j.mostrar_extra = True
-        resto.append(self.grafico_j)
+        resto = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        # medidores: uma grade de nome · desenho em caracteres · valor
+        medidores = Gtk.Grid(column_spacing=12, row_spacing=4)
+        medidores.add_css_class('cartao')
+        self.medidores = {}
+        dicas = {'CPU': 'Últimas leituras da CPU, uma a cada 3 s: ▁ é 40°C e █ é 100°C',
+                 'GPU': 'Temperatura da GPU nas últimas leituras',
+                 'USO': 'Quanto da GPU está ocupado agora (o gargalo aparece aqui)',
+                 'RAM': 'Memória em uso',
+                 'FPS': 'Quadros por segundo do jogo, lidos do log do MangoHud'}
+        for i, nome in enumerate(dicas):
+            n = Gtk.Label(label=nome, xalign=0)
+            n.add_css_class('medidor-nome')
+            desenho = Gtk.Label(xalign=0, hexpand=True, use_markup=True, tooltip_text=dicas[nome])
+            desenho.add_css_class('mono')
+            desenho.add_css_class('medidor')
+            valor = Gtk.Label(xalign=1, width_chars=6)
+            valor.add_css_class('medidor-valor')
+            for col, w in enumerate((n, desenho, valor)):
+                medidores.attach(w, col, i, 1, 1)
+            self.medidores[nome] = (n, desenho, valor)
+        resto.append(medidores)
+        self.medidores_grade = medidores
+        self.animando, self.barras_antes = 0, {}
 
-        sessao = self.cartao('Sessão', 'alarm-symbolic')
+        self.lbl_insight = Gtk.Label(xalign=0, wrap=True, max_width_chars=60)
+        self.lbl_insight.add_css_class('insight')
+        resto.append(self.lbl_insight)
+
+        # modos: escolher e ver o que muda antes mesmo de jogar
+        modos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        botoes = Gtk.Box(homogeneous=True)
+        botoes.add_css_class('linked')
+        botoes.add_css_class('modo-jogo')
+        grupo = None
+        self.botoes_modo_jogo = {}
+        for chave, (nome, _, explica) in MODOS_JOGO.items():
+            b = Gtk.ToggleButton(label=nome, group=grupo, tooltip_text=explica)
+            grupo = grupo or b
+            b.set_active(chave == self.config['modo_jogo'])
+            b.connect('toggled', self.modo_jogo_escolhido, chave)
+            botoes.append(b)
+            self.botoes_modo_jogo[chave] = b
+        modos.append(botoes)
+        self.lbl_modo_jogo = self.rotulo(MODOS_JOGO[self.config['modo_jogo']][2], 'suave')
+        self.lbl_modo_jogo.set_max_width_chars(60)
+        modos.append(self.lbl_modo_jogo)
+        resto.append(modos)
+        resto.append(self.gaveta_jogo())
+        self.resto_jogo = self.rolagem('Jogo', Gtk.ScrolledWindow(child=resto, vexpand=True,
+                                                                  hscrollbar_policy=Gtk.PolicyType.NEVER))
+        conteudo.append(self.resto_jogo)
+        return conteudo
+
+    def gaveta_jogo(self):
+        """Mesma ideia da gaveta do Principal: uma linha; aberta, Sessão, Distrações, Jogo e Som."""
+        caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        caixa.add_css_class('gaveta')
+        cabeca = Gtk.Box(spacing=8)
+        cabeca.add_css_class('cabeca')
+        self.lbl_resumo_j = Gtk.Label(label='Sessão, distrações, qual jogo proteger e som', xalign=0, hexpand=True,
+                                      ellipsize=Pango.EllipsizeMode.END)
+        self.lbl_resumo_j.add_css_class('linha-resumo')
+        cabeca.append(self.lbl_resumo_j)
+        self.seta_gaveta_j = Gtk.Image(icon_name='pan-down-symbolic')
+        cabeca.append(self.seta_gaveta_j)
+        cabeca.set_cursor(Gdk.Cursor.new_from_name('pointer'))
+        clique = Gtk.GestureClick()
+        clique.connect('released', lambda *_: self.abrir_gaveta_jogo(not self.revela_gaveta_j.get_reveal_child()))
+        cabeca.add_controller(clique)
+        caixa.append(cabeca)
+        conteudo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.subabas_j = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vhomogeneous=False,
+                                   interpolate_size=True, hhomogeneous=False)
+        seletor = Gtk.StackSwitcher(stack=self.subabas_j, halign=Gtk.Align.START)
+        seletor.add_css_class('subabas')
+        conteudo.append(seletor)
+        conteudo.append(self.subabas_j)
+        self.revela_gaveta_j = Gtk.Revealer(child=conteudo, transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN,
+                                            reveal_child=self.config.get('gaveta_jogo', False))
+        self.seta_gaveta_j.set_from_icon_name('pan-up-symbolic' if self.revela_gaveta_j.get_reveal_child() else 'pan-down-symbolic')
+        caixa.append(self.revela_gaveta_j)
+
+        def aba(chave, titulo):
+            corpo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            corpo.add_css_class('corpo-aba')
+            self.subabas_j.add_titled(corpo, chave, titulo)
+            return corpo
+
+        sessao = aba('sessao', 'Sessão')
         chips = Gtk.Box(spacing=8, homogeneous=True)
         self.chips_sessao = {}
         for nome in ('tempo', 'pico', 'média', '≥80°C'):
-            caixa, valor = self.chip(nome)
+            c, valor = self.chip(nome)
             self.chips_sessao[nome] = valor
-            chips.append(caixa)
+            chips.append(c)
         sessao.append(chips)
         nova = Gtk.Button(label='Nova sessão', halign=Gtk.Align.START, tooltip_text='Zera o cronômetro e as marcas (Ctrl+N)')
         nova.add_css_class('flat')
         nova.connect('clicked', lambda *_: self.nova_sessao(avisar=True))
         sessao.append(nova)
-        resto.append(sessao)
 
-        durante = self.cartao('Durante o jogo', 'emblem-system-symbolic')
-        linha, self.chave_turbo = self.linha_chave('power-profile-performance-symbolic', 'Turbo',
-                                                  'Modo de energia em Desempenho enquanto estiver aqui; volta ao sair',
-                                                  self.config['turbo_jogo'], self.turbo_mudou)
-        durante.append(linha)
-        linha, self.chave_som = self.linha_chave('audio-volume-high-symbolic', 'Aviso sonoro de calor',
-                                                 'Um som quando a CPU passa do limite de pausa',
-                                                 self.config['som_jogo'], self.som_mudou)
-        durante.append(linha)
-        resto.append(durante)
-
-        distracoes = self.cartao('Distrações', 'media-playback-pause-symbolic')
+        distracoes = aba('distracoes', 'Distrações')
         distracoes.append(self.rotulo('Pause o que pesa em segundo plano; tudo volta sozinho quando você sair do Jogo', 'suave'))
         for _ in range(3):
             linha = Gtk.Box(spacing=10)
@@ -2842,9 +3097,8 @@ class Janela(Adw.ApplicationWindow):
             self.linhas_distracao.append((linha, nome, valor, botao))
         self.lbl_sem_distracao = self.rotulo('Nada pesando em segundo plano', 'suave')
         distracoes.append(self.lbl_sem_distracao)
-        resto.append(distracoes)
 
-        jogo = self.cartao('Jogo protegido', 'applications-games-symbolic')
+        jogo = aba('jogo', 'Jogo')
         escolha = Gtk.Box(spacing=6)
         self.lista_jogo = Gtk.StringList.new(['Automático'])
         self.seletor_jogo = Gtk.DropDown(model=self.lista_jogo, hexpand=True)
@@ -2856,11 +3110,96 @@ class Janela(Adw.ApplicationWindow):
         jogo.append(escolha)
         self.lbl_jogo = self.rotulo('', 'suave')
         jogo.append(self.lbl_jogo)
-        resto.insert_child_after(jogo, self.grafico_j)
-        self.resto_jogo = self.rolagem('Jogo', Gtk.ScrolledWindow(child=resto, vexpand=True,
-                                                                  hscrollbar_policy=Gtk.PolicyType.NEVER))
-        conteudo.append(self.resto_jogo)
-        return conteudo
+
+        opcoes = aba('opcoes', 'Som')
+        linha, self.chave_som = self.linha_chave('audio-volume-high-symbolic', 'Aviso sonoro de calor',
+                                                 'Um som quando a CPU passa do limite de pausa',
+                                                 self.config['som_jogo'], self.som_mudou)
+        opcoes.append(linha)
+        self.lbl_fps_ajuda = self.rotulo('', 'suave')
+        self.lbl_fps_ajuda.set_max_width_chars(60)
+        opcoes.append(self.lbl_fps_ajuda)
+        return caixa
+
+    def abrir_gaveta_jogo(self, aberta):
+        self.revela_gaveta_j.set_reveal_child(aberta)
+        self.seta_gaveta_j.set_from_icon_name('pan-up-symbolic' if aberta else 'pan-down-symbolic')
+        self.config['gaveta_jogo'] = aberta
+        salvar_config(self.config)
+        if aberta:
+            self.atualizar_telas()
+
+    def hz_da_tela(self):
+        try:
+            monitor = self.get_display().get_monitor_at_surface(self.get_surface())
+            return round(monitor.get_refresh_rate() / 1000) or None
+        except (TypeError, AttributeError):
+            return None
+
+    def desenhar_medidores(self, fase=1.0):
+        """Redesenha os medidores; com fase < 1, a coluna mais nova ainda está crescendo e as barras andando."""
+        largura = 30
+        cpus = list(self.historico)[-largura:]
+        gpus = [g for g in list(self.gpus)[-largura:] if g is not None]
+        if cpus and fase < 1:
+            novo = cpus[-1]
+            anterior = cpus[-2] if len(cpus) > 1 else 40
+            cpus[-1] = round(anterior + (novo - anterior) * fase)
+        _, d_cpu, v_cpu = self.medidores['CPU']
+        d_cpu.set_markup(faisca(cpus) if cpus else '…')
+        v_cpu.set_label(f'{self.cpu}°' if self.cpu is not None else '--')
+        self.pintar(v_cpu, ('morno', 'quente'), None if classe(self.cpu, self.lim['pausa']) == 'frio'
+                    else classe(self.cpu, self.lim['pausa']))
+        n, d_gpu, v_gpu = self.medidores['GPU']
+        for w in (n, d_gpu, v_gpu):
+            w.set_visible(bool(gpus))
+        if gpus:
+            d_gpu.set_markup(faisca(gpus))
+            v_gpu.set_label(f'{gpus[-1]}°')
+
+        def barra(nome, valor, cor):
+            alvo = valor or 0
+            antes = self.barras_antes.get(nome, alvo)
+            atual = antes + (alvo - antes) * fase
+            if fase >= 1:
+                self.barras_antes[nome] = alvo
+            _, desenho, rotulo = self.medidores[nome]
+            desenho.set_markup(barra_texto(atual, largura, 100, cor))
+        uso = self.uso_gpu
+        n, d_uso, v_uso = self.medidores['USO']
+        for w in (n, d_uso, v_uso):
+            w.set_visible(uso is not None)
+        if uso is not None:
+            barra('USO', uso, COR_TERMICA['quente'] if uso >= 95 else COR_TERMICA['morno'] if uso >= 75 else COR_TERMICA['frio'])
+            v_uso.set_label(f'{uso}%')
+        barra('RAM', self.ram, COR_TERMICA['morno'] if self.ram >= 85 else COR_TERMICA['frio'])
+        self.medidores['RAM'][2].set_label(f'{self.ram:.0f}%')
+        _, d_fps, v_fps = self.medidores['FPS']
+        hz = self.hz_da_tela()
+        if self.fps:
+            barra('FPS', min(100, self.fps / (hz or 60) * 100), COR_TERMICA['frio'])
+            v_fps.set_label(str(self.fps))
+        else:
+            d_fps.set_markup(f'<span alpha="45%">sem leitura · tela em {hz} Hz</span>' if hz else '<span alpha="45%">sem leitura</span>')
+            v_fps.set_label('--')
+
+    def animar_medidores(self):
+        """Uma animação curta a cada leitura (6 quadros, ~240 ms); nada fica rodando entre uma leitura e outra."""
+        if self.animando or not self.duracao_animacoes():
+            self.desenhar_medidores()
+            return
+        self.animando = 1
+
+        def quadro():
+            self.animando += 1
+            fase = min(1.0, self.animando / 6)
+            self.desenhar_medidores(fase)
+            if fase >= 1:
+                self.animando = 0
+                return False
+            return True
+        self.desenhar_medidores(1 / 6)
+        GLib.timeout_add(40, quadro)
 
     def linha_chave(self, icone, titulo, dica, ativa, funcao):
         linha = Gtk.Box(spacing=10)
@@ -2883,7 +3222,7 @@ class Janela(Adw.ApplicationWindow):
             self.periodo_logs.set_selected(periodos.index(self.config['periodo_logs']))
         self.periodo_logs.connect('notify::selected', self.periodo_mudou)
         topo.append(self.periodo_logs)
-        self.categorias_logs, self.mexendo_logs = ['Tudo'] + sorted({r[0] for r in REGRAS_LOG}), False
+        self.categorias_logs, self.mexendo_logs = ['Tudo'] + sorted({r[0] for r in REGRAS_LOG}) + [OUTROS_LOG[0]], False
         self.filtro_logs = Gtk.DropDown.new_from_strings(self.categorias_logs)
         self.filtro_logs.connect('notify::selected', lambda *_: not self.mexendo_logs and self.mostrar_logs())
         topo.append(self.filtro_logs)
@@ -2934,8 +3273,10 @@ class Janela(Adw.ApplicationWindow):
     def carregar_logs(self):
         """Lê o journal só quando a página Logs é aberta (nada roda em segundo plano)."""
         periodo = ' '.join(PERIODOS[self.config['periodo_logs']])
-        campos = '--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_COMM,__REALTIME_TIMESTAMP'
+        campos = ('--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_COMM,__REALTIME_TIMESTAMP,PRIORITY,'
+                  '_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT')
         comando = (f'journalctl {periodo} -p 4 -n 4000 -o json -q --no-pager {campos}; '
+                   f'journalctl {periodo} -p 3 -n 1500 -o json -q --no-pager {campos}; '
                    f'journalctl {periodo} -t systemd-sleep -n 200 -o json -q --no-pager {campos}; '
                    'journalctl -k -n 1 -q --no-pager -o cat | wc -l')
         self.girando_logs.start()
@@ -2953,7 +3294,7 @@ class Janela(Adw.ApplicationWindow):
             return
         linhas = (saida or '').splitlines()
         self.ve_kernel = bool(linhas) and linhas[-1].strip() not in ('', '0')
-        self.logs, total = classificar_logs(linhas[:-1]), len(linhas) - 1
+        self.logs, total = classificar_logs(linhas[:-1]), len(set(linhas[:-1]))   # as duas consultas se sobrepõem
         self.escondidos = max(0, total - sum(e['vezes'] for e in self.logs))
         self.contar_categorias()
         self.mostrar_logs()
@@ -2997,7 +3338,7 @@ class Janela(Adw.ApplicationWindow):
         for e in self.logs:
             if filtro != 'Tudo' and e['categoria'] != filtro:
                 continue
-            if termo and termo not in f'{e["texto"]} {e["original"]} {e["categoria"]}'.lower():
+            if termo and termo not in f'{e["texto"]} {e["original"]} {e["categoria"]} {e.get("origem", "")}'.lower():
                 continue
             self.logs_mostrados.append(e)
             caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -3009,7 +3350,14 @@ class Janela(Adw.ApplicationWindow):
             textos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
             textos.append(Gtk.Label(label=e['texto'], xalign=0, wrap=True))
             vezes = f'  ·  {e["vezes"]}×' if e['vezes'] > 1 else ''
-            textos.append(self.rotulo(f'{time.strftime("%H:%M", time.localtime(e["ultima"]))}{vezes}', 'suave'))
+            sub = Gtk.Box(spacing=8)
+            sub.append(self.rotulo(f'{time.strftime("%H:%M", time.localtime(e["ultima"]))}{vezes}', 'suave'))
+            if e.get('origem'):   # quem disparou: processo, snap, flatpak ou serviço
+                origem = Gtk.Label(label=e['origem'], ellipsize=Pango.EllipsizeMode.END, max_width_chars=28,
+                                   tooltip_text='Quem disparou: processo, snap, flatpak ou serviço')
+                origem.add_css_class('log-origem')
+                sub.append(origem)
+            textos.append(sub)
             linha.append(textos)
             categoria = Gtk.Label(label=e['categoria'], valign=Gtk.Align.CENTER)
             categoria.add_css_class('log-categoria')
@@ -3023,7 +3371,7 @@ class Janela(Adw.ApplicationWindow):
             self.lista_logs.append(caixa)
             mostrados += 1
         self.lbl_logs.set_label(f'{mostrados} relevante{"s" if mostrados != 1 else ""} · '
-                                f'{getattr(self, "escondidos", 0)} avisos técnicos escondidos')
+                                f'{getattr(self, "escondidos", 0)} warnings sem impacto escondidos')
 
     def janela_eventos(self):
         """O fim do guarda.log inteiro, com busca. Montada na hora e jogada fora ao fechar: nada fica rodando."""
@@ -3088,7 +3436,8 @@ class Janela(Adw.ApplicationWindow):
         linhas = [f'Sense8 · logs relevantes ({self.config["periodo_logs"].lower()}) · {time.strftime("%d/%m/%Y %H:%M")}', '']
         for e in self.logs_mostrados:
             vezes = f' ({e["vezes"]}×)' if e['vezes'] > 1 else ''
-            linhas += [f'{quando(e["ultima"])}  [{e["categoria"]}] {e["texto"]}{vezes}', f'    {e["original"]}']
+            linhas += [f'{quando(e["ultima"])}  [{e["categoria"]}] [{e.get("origem", "?")}] {e["texto"]}{vezes}',
+                       f'    {e["original"]}']
         self.get_clipboard().set_content(Gdk.ContentProvider.new_for_value('\n'.join(linhas)))
         n = len(self.logs_mostrados)
         self.avisar(f'{n} log{"s" if n != 1 else ""} copiado{"s" if n != 1 else ""}')
@@ -3259,7 +3608,7 @@ class Janela(Adw.ApplicationWindow):
         if modo == 'Jogo' and antes != 'Jogo':
             self.nova_sessao()
         self.modo = modo
-        self.turbo(modo == 'Jogo' and self.config['turbo_jogo'])
+        self.turbo(modo == 'Jogo' and self.config['modo_jogo'] != 'nenhum')
         self.pilha.set_visible_child_name(modo)
         self.sombra_cabecalho()
         self.set_default_size(*self.tamanho_do_modo(modo))
@@ -3413,24 +3762,33 @@ class Janela(Adw.ApplicationWindow):
         elif self.cpu <= pausa - 3:
             self.avisou_som = False
 
-    def turbo_mudou(self, *_):
-        self.config['turbo_jogo'] = self.chave_turbo.get_active()
+    def modo_jogo_escolhido(self, botao, chave):
+        if not botao.get_active() or chave == self.config['modo_jogo']:
+            return
+        self.config['modo_jogo'] = chave
         salvar_config(self.config)
-        self.turbo(self.config['turbo_jogo'] and getattr(self, 'modo', None) == 'Jogo')
+        self.lbl_modo_jogo.set_label(MODOS_JOGO[chave][2])
+        if getattr(self, 'modo', None) == 'Jogo':
+            self.turbo(False, avisar=False)   # devolve o de antes e aplica o novo, sem acumular
+            self.turbo(chave != 'nenhum')
 
-    def turbo(self, ligar):
-        """Desempenho enquanto joga; guarda o modo de antes na config para voltar nele mesmo se o app fechar."""
+    def turbo(self, ligar, avisar=True):
+        """O modo de energia escolhido para o jogo enquanto estiver aqui; guarda o de antes na config
+        para voltar nele mesmo se o app fechar."""
         if not self.energia_ok:
             return
-        if ligar and 'antes_turbo' not in self.config:
+        perfil = MODOS_JOGO[self.config['modo_jogo']][1]
+        if ligar and perfil and 'antes_turbo' not in self.config:
             self.config['antes_turbo'] = self.config['perfil'] if self.config['energia'] else 'desligado'
-            self.definir_energia('desempenho')
-            self.avisar('Turbo ligado: CPU em Desempenho durante o jogo')
+            self.definir_energia(perfil)
+            if avisar:
+                self.avisar(f'{MODOS_JOGO[self.config["modo_jogo"]][0]} ligado durante o jogo')
         elif not ligar and 'antes_turbo' in self.config:
             antes = self.config.pop('antes_turbo')
             self.definir_energia(antes)
             salvar_config(self.config)
-            self.avisar('Turbo desligado: modo de energia de volta ao de antes')
+            if avisar:
+                self.avisar('Modo de energia de volta ao de antes')
 
     def som_mudou(self, *_):
         self.config['som_jogo'] = self.chave_som.get_active()
@@ -3772,7 +4130,9 @@ class Janela(Adw.ApplicationWindow):
             mudou = self.freio.passo(cpu, time.monotonic())
             if mudou:
                 mhz = FREIO_MHZ[self.freio.nivel]
-                registrar(f'freio {mudou} para {ghz(mhz) if mhz else "sem limite"} a {cpu}°C')
+                maior = max((p for p in self.procs.values() if p.pid != os.getpid()), key=lambda p: p.cpu, default=None)
+                quem = f', maior uso: {maior.nome} (pid {maior.pid}, {maior.cpu:.0f}%)' if mudou == 'subiu' and maior else ''
+                registrar(f'freio {mudou} para {ghz(mhz) if mhz else "sem limite"} a {cpu}°C{quem}')
                 self.aplicar_energia()
         pausar_ok = not self.energia_ok or self.freio.no_maximo()
         for acao, pid, nome in self.contra.passo(cpu, self.procs, time.monotonic(), self.protegido, pausar_ok=pausar_ok,
@@ -3950,7 +4310,6 @@ class Janela(Adw.ApplicationWindow):
         self.lbl_soneca.set_label(f'até {self.soneca_hora}')
         gpu_txt = f'{gpu}°C' if gpu is not None else '--'
         ram_txt = f'{self.ram:.0f}%'
-        self.pintar(self.lbl_gpu_j, ('morno', 'quente'), self.cor_componente(gpu, 'gpu'))
 
         # aviso de memória
         alvo = self.alvo_memoria
@@ -4125,8 +4484,14 @@ class Janela(Adw.ApplicationWindow):
                     valor.set_label(f'{p.cpu:.0f}%')
 
         else:
-            self.lbl_gpu_j.set_label(gpu_txt)
-            self.lbl_ram_j.set_label(ram_txt)
+            fps = fps_mangohud()
+            self.fps = (fps[0] if fps else None)
+            self.uso_gpu = gpu_uso()
+            jogo = self.procs.get(self.protegido)
+            hz = self.hz_da_tela()
+            self.lbl_insight.set_label('💡 ' + insight(self.cpu, self.lim['pausa'], self.uso_gpu, jogo.cpu if jogo else None,
+                                                     self.freio.nivel, FREIO_MHZ[self.freio.nivel], self.ram,
+                                                     self.fps, hz))
             texto_p, estilo_p = self.previsao()
             self.pil_previsao_j.set_label(texto_p)
             self.pintar(self.pil_previsao_j, PILULAS, estilo_p)
@@ -4135,12 +4500,18 @@ class Janela(Adw.ApplicationWindow):
                 tempo = int(time.time() - s['inicio'])
                 tempo_txt = f'{tempo // 3600}h{tempo % 3600 // 60:02d}' if tempo >= 3600 else f'{tempo // 60} min'
                 media = round(s['soma'] / s['n'])
-                self.lbl_sessao_j.set_label(f'jogando há {tempo_txt} · pico {s["pico"]}°')
                 for nome, valor in (('tempo', tempo_txt), ('pico', f'{s["pico"]}°'), ('média', f'{media}°'),
                                     ('≥80°C', duracao(s['acima']))):
                     self.chips_sessao[nome].set_label(valor)
+                pausadas = len(self.distracoes.pausados)
+                self.lbl_resumo_j.set_label(f'Sessão {tempo_txt}  ·  pico {s["pico"]}°  ·  média {media}°'
+                                            + (f'  ·  {pausadas} distraç{"ões" if pausadas > 1 else "ão"} pausada'
+                                               f'{"s" if pausadas > 1 else ""}' if pausadas else ''))
+            nome_jogo = f'{jogo.nome} protegido' if jogo else 'nenhum jogo encontrado'
+            modo_txt = MODOS_JOGO[self.config['modo_jogo']][0]
+            self.lbl_status_j.set_label(f'🎮 {nome_jogo}  ·  {modo_txt}')
+            self.animar_medidores()
             if not self.mini:
-                self.grafico_j.queue_draw()
                 lista = self.lista_distracoes() if self.procs else []
                 for i, (linha, nome, valor, botao) in enumerate(self.linhas_distracao):
                     linha.set_visible(i < len(lista))
@@ -4152,7 +4523,13 @@ class Janela(Adw.ApplicationWindow):
                         botao.set_label('Retomar' if cpu_p is None else 'Pausar')
                         self.pintar(botao, ('suggested-action',), None if cpu_p is None else None)
                 self.lbl_sem_distracao.set_visible(not lista)
-                self.chave_turbo.set_sensitive(self.energia_ok)
+                for b in self.botoes_modo_jogo.values():
+                    b.set_sensitive(self.energia_ok)
+                self.lbl_fps_ajuda.set_label(
+                    'FPS: lido do MangoHud.' if pasta_mangohud() else
+                    'FPS: o Linux não informa o FPS de um jogo de fora dele. Com o MangoHud instalado '
+                    '(sudo apt install mangohud), coloque output_folder e autostart_log=1 no '
+                    '~/.config/MangoHud/MangoHud.conf e rode o jogo com mangohud: o Sense8 lê o log sozinho.')
             if self.jogo_auto and not self.mexendo and self.lista_jogo.get_string(0) != self.texto_auto():
                 self.mexendo = True
                 self.lista_jogo.splice(0, 1, [self.texto_auto()])

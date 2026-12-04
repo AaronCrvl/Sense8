@@ -5,8 +5,8 @@
 - **Temperatura** da CPU, GPU e SSD (NVMe), RAM e frequência, lidas direto do `/sys` a cada 3 s.
 - **Modos**:
   - **Principal**: o gráfico de 1, 5 ou 15 min de CPU e GPU, com previsão de quando chega no limite, marcas dos eventos, salvar PNG e exportar CSV. Embaixo dele, uma gaveta de uma linha (GPU · NVMe · RAM · GHz · watts) com um ⓘ que explica cada número. Um clique abre as subabas Hoje, 7 dias, Bateria, Processos, Eventos e Guarda.
-  - **Jogo**: detecta o jogo (Minecraft, Steam, Wine/Proton) e protege ele, conta a sessão, tem turbo, aviso sonoro, pausa de distrações e modo mini sempre no topo.
-  - **Logs**: só o que importa do journal (falta de memória, app que fechou com erro, GPU que travou, disco, USB, suspensão...), em português e separado por dia.
+  - **Jogo**: detecta o jogo (Minecraft, Steam, Wine/Proton) e protege ele. Medidores em caracteres (CPU e GPU em ▁▂▃▅▇, uso da GPU, RAM e FPS em barras ━━╸──) que se mexem a cada leitura, um insight do gargalo e os modos Não mexer, Silencioso, Equilibrado e Turbo, cada um dizendo o que muda. Sessão, distrações, qual jogo e som ficam numa gaveta; modo mini sempre no topo.
+  - **Logs**: o que importa no journal, em linguagem de dev (OOM kill, parada de aplicação, throttle, SIGSTOP/SIGCONT), com o processo, snap, flatpak ou serviço que disparou cada um, e os erros (prioridade ≤ 3) sem regra em Outros. Separado por dia.
 - **Contramedidas contra calor** (detalhes em [docs/contramedidas.md](contramedidas.md)):
   - freio da frequência da CPU em degraus (3,0 → 2,2 → 1,6 GHz);
   - se não adiantar, pausa o processo mais pesado com `SIGSTOP`, sem matar nada;

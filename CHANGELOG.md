@@ -2,6 +2,22 @@
 
 As versões seguem os dias do [plano](docs/plano.md). O detalhe de cada mudança está no histórico do git.
 
+## [1.3.0]
+
+### Mudado
+- **Jogo minimalista**: o gráfico saiu e entraram medidores em caracteres. CPU e GPU em blocos ▁▂▃▅▇ coloridos pela faixa, uso da GPU, RAM e FPS em barras ━━╸──. A coluna nova cresce e as barras andam a cada leitura (6 quadros, ~240 ms; nada roda entre uma leitura e outra).
+- A chave Turbo virou um **seletor de modos** (Não mexer, Silencioso, Equilibrado, Turbo) que mostra o que cada um muda: limite da CPU, EPP, nível da GPU e o efeito esperado. Quem tinha o Turbo ligado continua no Turbo.
+- Sessão, distrações, qual jogo proteger e o som foram para uma gaveta, como no Principal.
+- **Logs em linguagem de dev**: OOM kill, parada de aplicação (core dump, segfault), GPU reset, erro de I/O, falha de serviço. Nos eventos, "freio" virou **CPU throttle** e "pausou/retomou" viraram **parada de processo (SIGSTOP)** e **processo retomado (SIGCONT)**. O guarda.log não muda; a tradução é feita na leitura, então o histórico antigo também aparece no formato novo.
+
+### Adicionado
+- **Insight** no Jogo: uma frase com o que segura o desempenho agora (throttle, GPU no máximo, gargalo na CPU, FPS no teto da tela, RAM alta).
+- **FPS** lido do log do MangoHud, quando ele está configurado (o Linux não expõe o FPS de um jogo de fora dele). Sem MangoHud, aparece a taxa da tela e como ligar.
+- Uso da GPU (%) lido do amdgpu.
+- **Origem de cada log**: o processo, snap, flatpak ou serviço que disparou.
+- Logs um nível acima: erros (prioridade ≤ 3) sem regra aparecem em **Outros**. Novas regras: OOM do userspace, hung task, soft lockup, app sem resposta e snap que caiu.
+- O throttle registra o processo que mais pesava quando entrou.
+
 ## [1.2.0]
 
 Feito para bater o olho e fechar: o gráfico é a tela, o resto só aparece quando você pede.

@@ -31,7 +31,7 @@ Nada de `ps`, `sensors` ou `psutil`: tudo é lido direto dos arquivos do kernel,
 - **GPU**: `/sys/class/drm/card*/device/power_dpm_force_performance_level`.
 - **Processos**: o `LeitorProcs` lê `/proc/<pid>/stat` e calcula o % de CPU pela diferença de jiffies entre uma leitura e outra. O dono (uid) e a linha de comando só são lidos da primeira vez que o processo aparece, depois ficam em cache pela chave `(pid, início, nome)`. Apps Python aparecem como `python3` no `/proc`, então o `nome_python` troca pelo nome do script.
 - **Pressão de memória (PSI)**: `/proc/pressure/memory`, a linha `some avg10`.
-- **Logs**: o modo Logs chama o `journalctl` (prioridade warning para cima, em JSON) e classifica as linhas com as `REGRAS_LOG`: falta de memória, app que fechou com erro, GPU que travou, erro de disco, USB, suspensão, serviço que falhou, Wi-Fi... O resto fica escondido.
+- **Logs**: o modo Logs chama o `journalctl` (prioridade warning para cima, em JSON) e classifica as linhas com as `REGRAS_LOG`: falta de memória, app que fechou com erro, GPU que travou, erro de disco, USB, suspensão, serviço que falhou, Wi-Fi... Uma segunda consulta pega os erros (prioridade ≤ 3) que não batem com nenhuma regra e mostra em Outros; cada linha guarda a origem (`_SYSTEMD_UNIT`/`_SYSTEMD_USER_UNIT`: snap, flatpak, app ou serviço). O guarda.log continua no formato antigo e é traduzido só na leitura (`TRADUCOES_EVENTO`).
 - **TLP**: se o `/run/tlp` existir, os arquivos de configuração do TLP são lidos uma vez para mostrar o que ele está fazendo.
 
 ## Modos
@@ -39,8 +39,8 @@ Nada de `ps`, `sensors` ou `psutil`: tudo é lido direto dos arquivos do kernel,
 | Modo | Para quê |
 |---|---|
 | **Principal** (`Normal` no código) | Gráfico grande de 1, 5 ou 15 min com CPU e GPU, previsão de quando chega no limite, marcas dos eventos, congelar, salvar PNG e exportar CSV. Embaixo, a gaveta: uma linha de resumo com ⓘ e, aberta, as subabas Hoje, 7 dias, Bateria, Processos, Eventos e Guarda, que só se atualizam quando estão visíveis. |
-| **Jogo** | Detecta o jogo (Minecraft, Steam, Wine/Proton) e protege ele, conta a sessão, tem turbo, aviso sonoro, pausa de distrações e modo mini sempre no topo. |
-| **Logs** | O que importa no journal, separado por dia e por categoria, com busca. |
+| **Jogo** | Detecta o jogo (Minecraft, Steam, Wine/Proton) e protege ele. Medidores em caracteres (CPU e GPU em ▁▂▃▅▇, uso da GPU, RAM e FPS em barras ━━╸──) que se mexem a cada leitura, um insight do gargalo e os modos Não mexer, Silencioso, Equilibrado e Turbo, cada um dizendo o que muda. Sessão, distrações, qual jogo e som ficam numa gaveta; modo mini sempre no topo. |
+| **Logs** | O que importa no journal, em linguagem de dev (OOM kill, parada de aplicação, throttle, SIGSTOP/SIGCONT), com o processo, snap, flatpak ou serviço que disparou cada um, e os erros (prioridade ≤ 3) sem regra em Outros. |
 
 Cada modo lembra o próprio tamanho de janela.
 
