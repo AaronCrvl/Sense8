@@ -38,8 +38,7 @@ Nada de `ps`, `sensors` ou `psutil`: tudo é lido direto dos arquivos do kernel,
 
 | Modo | Para quê |
 |---|---|
-| **Normal** | Cartões arrastáveis: Hoje, Últimos 7 dias, Bateria, Gráfico, Guarda, Eventos e Maior uso de CPU. Dá para recolher, esconder e reordenar (Ctrl+O). |
-| **Gráfico** | Gráfico grande de 1, 5 ou 15 min com CPU e GPU, previsão de quando chega no limite, marcas dos eventos (freio, pausa, retomada), congelar, salvar PNG e exportar CSV. |
+| **Principal** (`Normal` no código) | Gráfico grande de 1, 5 ou 15 min com CPU e GPU, previsão de quando chega no limite, marcas dos eventos, congelar, salvar PNG e exportar CSV. Embaixo, a gaveta: uma linha de resumo com ⓘ e, aberta, as subabas Hoje, 7 dias, Bateria, Processos, Eventos e Guarda, que só se atualizam quando estão visíveis. |
 | **Jogo** | Detecta o jogo (Minecraft, Steam, Wine/Proton) e protege ele, conta a sessão, tem turbo, aviso sonoro, pausa de distrações e modo mini sempre no topo. |
 | **Logs** | O que importa no journal, separado por dia e por categoria, com busca. |
 
@@ -51,7 +50,7 @@ Tudo por usuário, nada global:
 
 | Arquivo | O que guarda |
 |---|---|
-| `~/.config/monitor-temperatura/config.json` | Preferências: modo, tema, cor, limites, ordem dos cartões, "nunca pausar", avisos... |
+| `~/.config/monitor-temperatura/config.json` | Preferências: modo, tema, cor, limites, gaveta aberta e subaba, "nunca pausar", avisos... |
 | `~/.config/monitor-temperatura/bandeja.json` | O que a barra mostra |
 | `~/.config/autostart/io.github.aaroncrvl.MonitorTemperatura.desktop` | Criado quando você liga "Iniciar com o sistema" |
 | `~/.local/state/monitor-temperatura/guarda.log` | Log de tudo que as contramedidas fizeram (vira as marcas no gráfico e a lista de eventos) |

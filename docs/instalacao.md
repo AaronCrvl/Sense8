@@ -54,7 +54,7 @@ Depois é só procurar **Sense8** no menu, ou rodar:
 python3 ~/.local/share/monitor-temperatura/monitor.py
 ```
 
-Opções de linha de comando: `--modo Gráfico` (abre direto num modo) e `--segundo-plano` (abre escondido, só vigiando).
+Opções de linha de comando: `--modo Jogo` (abre direto num modo: Principal, Jogo ou Logs) e `--segundo-plano` (abre escondido, só vigiando).
 
 ### Parte root (opcional)
 

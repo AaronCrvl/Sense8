@@ -4,8 +4,7 @@
 
 - **Temperatura** da CPU, GPU e SSD (NVMe), RAM e frequência, lidas direto do `/sys` a cada 3 s.
 - **Modos**:
-  - **Normal**: cartões que dá para arrastar, recolher e esconder (Hoje, Últimos 7 dias, Bateria, Gráfico, Guarda, Eventos, Maior uso de CPU).
-  - **Gráfico**: 1, 5 ou 15 min de CPU e GPU, previsão de quando chega no limite, marcas dos eventos, salvar PNG e exportar CSV.
+  - **Principal**: o gráfico de 1, 5 ou 15 min de CPU e GPU, com previsão de quando chega no limite, marcas dos eventos, salvar PNG e exportar CSV. Embaixo dele, uma gaveta de uma linha (GPU · NVMe · RAM · GHz · watts) com um ⓘ que explica cada número. Um clique abre as subabas Hoje, 7 dias, Bateria, Processos, Eventos e Guarda.
   - **Jogo**: detecta o jogo (Minecraft, Steam, Wine/Proton) e protege ele, conta a sessão, tem turbo, aviso sonoro, pausa de distrações e modo mini sempre no topo.
   - **Logs**: só o que importa do journal (falta de memória, app que fechou com erro, GPU que travou, disco, USB, suspensão...), em português e separado por dia.
 - **Contramedidas contra calor** (detalhes em [docs/contramedidas.md](contramedidas.md)):
@@ -25,7 +24,8 @@
 
 | Atalho | O quê |
 |---|---|
-| Ctrl+1 … Ctrl+4 | Modo Normal, Gráfico, Jogo e Logs |
+| Ctrl+1 … Ctrl+3 | Principal, Jogo e Logs |
+| Ctrl+I | Abrir / fechar a gaveta de detalhes |
 | Ctrl+P | Congelar / soltar o gráfico |
 | Ctrl+S | Salvar o gráfico como imagem |
 | Ctrl+Shift+E | Exportar os últimos 15 min (CSV) |
@@ -33,9 +33,7 @@
 | Ctrl+N | Nova sessão de jogo |
 | Ctrl+F | Buscar nos logs |
 | Ctrl+Shift+C | Copiar os logs mostrados |
-| Ctrl+O | Organizar cartões |
 | Ctrl+, | Ajustar limites |
-| Ctrl+E | Abrir / recolher todos os cartões |
 | Ctrl+Shift+S | Soneca de 30 min |
 | Ctrl+Shift+R | Retomar processos pausados |
 | Ctrl+? | Todos os atalhos |

@@ -2,6 +2,26 @@
 
 As versões seguem os dias do [plano](docs/plano.md). O detalhe de cada mudança está no histórico do git.
 
+## [1.2.0]
+
+Feito para bater o olho e fechar: o gráfico é a tela, o resto só aparece quando você pede.
+
+### Mudado
+- **Normal e Gráfico viraram um modo só, o Principal** (Ctrl+1). Jogo e Logs passaram para Ctrl+2 e Ctrl+3. Configurações e atalhos antigos que apontam para "Gráfico" abrem o Principal.
+- O gráfico ocupa a tela e ficou mais suave: curva arredondada (sem passar do pico real), preenchimento que some até o chão, grade e linhas de limite mais leves.
+- Contramedidas e modo de energia saíram do rodapé e viraram **dois ícones no cabeçalho**, que ficam na cor de destaque quando ligados e abrem as chaves num popover.
+- Os cartões viraram as subabas da gaveta. Saiu a organização dos cartões (mover, minimizar e esconder).
+
+### Adicionado
+- **Gaveta embaixo do gráfico**: fechada, é uma linha só (GPU · NVMe · RAM · GHz · watts da bateria), colorida só quando algo pede atenção. Um clique abre as subabas Hoje, 7 dias, Bateria, Processos, Eventos e Guarda. Ctrl+I abre e fecha, e o Esc fecha.
+- **Ícone ⓘ** na gaveta, que explica cada número na hora. Por exemplo: "8,4 W: quanto o notebook puxa da bateria agora, nível bom, o que costuma ser navegar e escrever".
+- Ponto de agora no gráfico, com brilho e uma etiqueta com o valor (e a GPU, se estiver à mostra).
+- A aba Processos mostra os 5 mais pesados.
+- A gaveta lembra se ficou aberta e em qual aba.
+
+### Desempenho
+- As subabas só se atualizam com a gaveta aberta e na aba visível.
+
 ## [1.1.0]
 
 ### Adicionado

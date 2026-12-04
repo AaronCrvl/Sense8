@@ -4,9 +4,9 @@ Monitor de temperatura para Linux, com contramedidas automáticas contra o calor
 
 **Python 3 · GTK4 · libadwaita · D-Bus · polkit · `/proc` e `/sys`**
 
-| Normal | Gráfico | Jogo |
+| Principal | Principal com detalhes | Jogo |
 |---|---|---|
-| ![Normal](docs/imagens/normal.png) | ![Gráfico](docs/imagens/grafico.png) | ![Jogo](docs/imagens/jogo.png) |
+| ![Principal](docs/imagens/principal.png) | ![Detalhes](docs/imagens/principal-detalhes.png) | ![Jogo](docs/imagens/jogo.png) |
 
 ## Problema e solução
 

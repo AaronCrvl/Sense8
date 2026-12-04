@@ -23,7 +23,7 @@ MONITOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'monitor.py')
 INTERVALO = 3
 EXIBICOES = {'cpu': 'Só a CPU', 'cpu_gpu': 'CPU e GPU', 'cpu_ram': 'CPU e RAM', 'tudo': 'CPU, GPU e RAM',
              'icone': 'Só o ícone'}
-MODOS = ['Normal', 'Gráfico', 'Jogo', 'Logs']
+MODOS = ['Principal', 'Jogo', 'Logs']   # o app traduz Principal para o modo Normal
 ENERGIA = {'desligado': 'Só o TLP', 'auto': 'Automático', 'desempenho': 'Desempenho', 'equilibrado': 'Equilibrado',
            'economia': 'Economia', 'maxima': 'Economia máxima'}
 ESTADOS = {'frio': 'tranquila', 'morno': 'aquecendo', 'quente': 'quente'}
