@@ -2,6 +2,11 @@
 
 As versões seguem os dias do [plano](docs/plano.md). O detalhe de cada mudança está no histórico do git.
 
+## [1.0.1]
+
+### Corrigido
+- Serviços da sessão que não começam com `gnome-` (`dconf-service`, `gjs`, `goa-*`, `gcr-*`, `obexd`, `ssh-agent`, `p11-kit-server`) entraram na lista de quem nunca é pausado. Pausar o `dconf-service` ou as notificações (`gjs`) travava outros apps sem aparecer na lista.
+
 ## [1.0.0]
 
 Primeira versão publicada.

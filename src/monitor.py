@@ -129,9 +129,13 @@ TICK = os.sysconf('SC_CLK_TCK')
 PAGINA = os.sysconf('SC_PAGE_SIZE')
 
 # processos da sessão gráfica, áudio e afins: nunca são pausados
-SESSAO_NOMES = {'(sd-pam)', 'Xorg', 'Xwayland', 'pulseaudio', 'wireplumber', 'reaper', 'kgx', 'ptyxis', 'bwrap', 'tempguard.sh'}
+SESSAO_NOMES = {'(sd-pam)', 'Xorg', 'Xwayland', 'pulseaudio', 'wireplumber', 'reaper', 'kgx', 'ptyxis', 'bwrap', 'tempguard.sh',
+                # serviços da sessão que não começam com gnome-: configurações (dconf), notificações e extensões (gjs),
+                # Bluetooth (obexd), chaves e certificados (ssh-agent, p11-kit). Pausar um deles trava apps que nem aparecem
+                'gjs', 'dconf-service', 'obexd', 'ssh-agent', 'p11-kit-server'}
 SESSAO_PREFIXOS = ('gnome-', 'gsd-', 'gdm', 'mutter', 'pipewire', 'dbus', 'systemd', 'xdg-', 'at-spi', 'gvfs',
-                   'ibus', 'evolution', 'flatpak', 'steam', 'pressure-vessel', 'spotify', 'gpaste')
+                   'ibus', 'evolution', 'flatpak', 'steam', 'pressure-vessel', 'spotify', 'gpaste',
+                   'goa-', 'gcr-')   # contas online (o Calendário usa) e o agente de chaves
 SESSAO_CMD = ('spotify', 'tempguard', 'monitor-temperatura', 'MSBuild.dll', 'VBCSCompiler',
               'camera/camera.py')   # Câmera: pausar no meio de uma gravação estraga o vídeo e dessincroniza o áudio
 # apps do usuário feitos em Python aparecem como "python3" no /proc: mostra o nome de verdade

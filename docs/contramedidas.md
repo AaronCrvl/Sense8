@@ -36,7 +36,7 @@ Quem pode ser pausado (`candidatos`):
 
 - só processos do seu usuário, com linha de comando e que não estejam já parados;
 - nunca o próprio Sense8, as sessões do Claude e tudo que roda dentro delas;
-- nunca a sessão gráfica, o áudio e afins (`SESSAO_NOMES`, `SESSAO_PREFIXOS`, `SESSAO_CMD`: GNOME, Xorg, PipeWire, systemd, Steam...);
+- nunca a sessão gráfica, o áudio e afins (`SESSAO_NOMES`, `SESSAO_PREFIXOS`, `SESSAO_CMD`: GNOME, Xorg, PipeWire, systemd, Steam, e também os serviços sem `gnome-` no nome: `dconf-service`, `gjs`, contas online `goa-*`, chaves `gcr-*`/`ssh-agent`, Bluetooth `obexd`);
 - nunca o jogo protegido do modo Jogo, nem os filhos e os pais dele;
 - nunca os nomes que você marcou com o escudo ("Nunca pausar");
 - e nunca quem usa menos de 5% de CPU, porque pausar não ia adiantar nada.

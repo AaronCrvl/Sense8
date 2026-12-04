@@ -70,6 +70,14 @@ class TestAlvo(unittest.TestCase):
                  31: P(31, 1, 'Hollow.exe', 'R', 1, 70, 0, m.UID, 'Z:\\games\\Hollow.exe')}
         self.assertEqual(m.detectar_jogo(procs, eu=0), (31, True))
 
+    def test_servicos_da_sessao_nunca_sao_alvo(self):
+        nomes = ['gjs', 'dconf-service', 'goa-daemon', 'gcr-ssh-agent', 'obexd', 'ssh-agent', 'p11-kit-server']
+        procs = {40 + i: P(40 + i, 1, n, 'R', 1, 95, 0, m.UID, f'/usr/libexec/{n}') for i, n in enumerate(nomes)}
+        procs[60] = P(60, 1, 'brave', 'R', 1, 50, 0, m.UID, '/opt/brave.com/brave/brave')
+        self.assertEqual(m.escolher_alvo(procs, eu=0).pid, 60)
+        del procs[60]
+        self.assertIsNone(m.escolher_alvo(procs, eu=0))
+
 
 class TestLeitura(unittest.TestCase):
     def test_leitor_de_procs(self):
