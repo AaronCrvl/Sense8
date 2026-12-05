@@ -92,3 +92,37 @@ class TestLeitura(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestPrioridadeNavegador(unittest.TestCase):
+    def setUp(self):
+        self.niceados, self.sinais = [], []
+        self.c = m.Contramedidas(sinal=lambda pid, s: self.sinais.append(pid), confere=lambda *a: True, segundos=0,
+                                 pausa=84, nice=lambda pid, v: self.niceados.append((pid, v)))
+        self.aba = P(20, 1, 'Isolated Web Co', 'R', 1, 90.0, 0, m.UID, '/app/zen/zen -contentproc -isForBrowser 5 tab')
+        self.build = P(10, 1, 'build', 'R', 1, 60.0, 0, m.UID, 'make')
+
+    def test_aba_quente_ganha_nice_antes_de_qualquer_pausa(self):
+        procs = {10: self.build, 20: self.aba}
+        ev = self.c.passo(82, procs, 0, eu=0, pausar_ok=False)
+        self.assertEqual(ev, [('baixou', 20, 'Isolated Web Co')])
+        self.assertEqual(self.niceados, [(20, m.NICE_NAVEGADOR)])
+        self.assertEqual(self.sinais, [])   # nada foi congelado
+
+    def test_nao_repete_o_mesmo_processo(self):
+        procs = {20: self.aba}
+        self.c.passo(82, procs, 0, eu=0, pausar_ok=False)
+        self.assertEqual(self.c.passo(82, procs, 1, eu=0, pausar_ok=False), [])
+        self.assertEqual(len(self.niceados), 1)
+
+    def test_processo_novo_com_o_mesmo_pid_pode_receber(self):
+        self.c.passo(82, {20: self.aba}, 0, eu=0, pausar_ok=False)
+        self.c.limpar({})   # o processo morreu
+        self.assertEqual(self.c.passo(82, {20: self.aba._replace(inicio=2)}, 1, eu=0, pausar_ok=False),
+                         [('baixou', 20, 'Isolated Web Co')])
+
+    def test_so_aba_de_navegador_e_so_quando_esquenta(self):
+        self.assertEqual(self.c.passo(82, {10: self.build}, 0, eu=0, pausar_ok=False), [])
+        self.assertEqual(self.c.passo(60, {20: self.aba}, 1, eu=0, pausar_ok=False), [])
+        self.assertFalse(m.eh_navegador(P(21, 1, 'zen', 'S', 1, 9.0, 0, m.UID, '/app/zen/zen --name app.zen_browser.zen')))
+        self.assertTrue(m.eh_navegador(P(22, 1, 'brave', 'R', 1, 9.0, 0, m.UID, '/opt/brave --type=renderer --x')))

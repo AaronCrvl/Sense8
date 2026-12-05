@@ -106,7 +106,7 @@ BAT_AVISOS, BAT_CHEIA = (10, 20), 80   # % na bateria que avisam; carregando, pa
 SOM_CALOR = '/usr/share/sounds/freedesktop/stereo/dialog-warning.oga'
 COR_FRIO, COR_QUENTE, COR_GPU = (0.31, 0.68, 0.54), (0.86, 0.36, 0.31), (0.47, 0.62, 0.95)
 # cor das marcas de evento no gráfico, pela palavra que aparece na linha do log
-MARCAS = (('freio', (0.96, 0.6, 0.2)), ('PAUSADO', COR_QUENTE), ('pausou', COR_QUENTE),
+MARCAS = (('freio', (0.96, 0.6, 0.2)), ('prioridade', (0.96, 0.6, 0.2)), ('PAUSADO', COR_QUENTE), ('pausou', COR_QUENTE),
           ('RETOMADO', COR_FRIO), ('retomou', COR_FRIO), ('ALERTA', (0.93, 0.75, 0.2)))
 ANIMACOES = {'completas': ('Completas', 350), 'suaves': ('Suaves', 180), 'sistema': ('Seguir o sistema', None),
              'nenhuma': ('Desligadas', 0)}
@@ -166,6 +166,8 @@ LIMITES = {
 }
 SHELLS = {'bash', 'sh', 'zsh', 'fish', 'dash'}
 GRUPOS_LIMITES = [('Temperatura da CPU', ('pausa', 'retoma', 'limite')), ('Avisos', ('memoria', 'gpu', 'nvme'))]
+NICE_NAVEGADOR = 10                 # prioridade que a aba quente de navegador recebe antes de qualquer pausa
+NAVEGADORES = {'chrome', 'brave', 'chromium', 'msedge', 'vivaldi', 'opera'}
 CPU_MIN = 5.0                      # não adianta pausar quem quase não usa CPU
 
 UID = os.getuid()
@@ -560,6 +562,7 @@ TRADUCOES_EVENTO = [
     (re.compile(r'^freio subiu para (?P<a>.+?) a (?P<t>\d+)°C(?P<r>.*)$'), 'CPU throttle: limite {a} a {t}°C{r}'),
     (re.compile(r'^freio (?:desceu|soltou) para sem limite a (?P<t>\d+)°C(?P<r>.*)$'), 'CPU throttle removido a {t}°C{r}'),
     (re.compile(r'^freio (?:desceu|soltou) para (?P<a>.+?) a (?P<t>\d+)°C(?P<r>.*)$'), 'CPU throttle aliviado: limite {a} a {t}°C{r}'),
+    (re.compile(r'^prioridade de (?P<n>.+?) \(pid (?P<p>\d+)\) reduzida a (?P<t>\d+)°C(?P<r>.*)$'), 'Prioridade reduzida (nice +10): {n} (pid {p}) a {t}°C{r}'),
     (re.compile(r'^pausou (?P<n>.+?) \(pid (?P<p>\d+)\)(?P<r>.*)$'), 'Parada de processo: {n} (pid {p}, SIGSTOP){r}'),
     (re.compile(r'^retomou (?P<n>.+?) \(pid (?P<p>\d+)\)(?P<r>.*)$'), 'Processo retomado: {n} (pid {p}, SIGCONT){r}'),
     (re.compile(r'^memória baixa: (?P<x>.*)$'), 'Pressão de memória: {x}'),
@@ -1105,6 +1108,19 @@ def subarvore(filhos, raiz, parar=None):
     return vistos
 
 
+def eh_navegador(p):
+    """Processo de aba: Firefox/Zen (`-contentproc ... tab`) ou Chromium (`--type=renderer`). Não pega o processo principal."""
+    if '-contentproc' in p.cmd:
+        return p.cmd.rstrip().endswith(' tab')
+    return '--type=renderer' in p.cmd and p.nome in NAVEGADORES
+
+
+def baixar_prioridade(pid, valor=NICE_NAVEGADOR):
+    """Sobe o nice de todas as threads do processo. Sem root só dá para subir (voltar exige root): vale até o processo morrer."""
+    for t in os.listdir(f'/proc/{pid}/task'):
+        os.setpriority(os.PRIO_PROCESS, int(t), valor)
+
+
 def intocaveis(procs, protegido=None, eu=None, foco=None):
     """Pids que nunca são pausados: este app, as sessões do Claude, o jogo protegido (com filhos e pais)
     e o app da janela que você está usando (com os filhos)."""
@@ -1210,8 +1226,10 @@ class Sustentado:
 
 class Contramedidas:
     def __init__(self, sinal=os.kill, confere=mesmo_processo, arquivo=None,
-                 pausa=PAUSA, retoma=RETOMA, segundos=SEGUNDOS, maximo=MAX_PAUSADOS):
-        self.sinal, self.confere, self.arquivo, self.maximo = sinal, confere, arquivo, maximo
+                 pausa=PAUSA, retoma=RETOMA, segundos=SEGUNDOS, maximo=MAX_PAUSADOS, nice=baixar_prioridade):
+        self.sinal, self.confere, self.arquivo, self.maximo, self.nice = sinal, confere, arquivo, maximo, nice
+        self.morno = Sustentado(lambda t: t >= pausa - 4, segundos)
+        self.priorizados = {}   # pid -> inicio de quem já teve a prioridade reduzida
         self.quente = Sustentado(lambda t: t >= pausa, segundos)
         self.frio = Sustentado(lambda t: t <= retoma, segundos)
         self.pausados = {}   # pid -> (nome, inicio)
@@ -1227,6 +1245,8 @@ class Contramedidas:
         self.retoma = retoma
         self.quente.condicao = lambda t: t >= pausa
         self.frio.condicao = lambda t: t <= retoma
+        self.morno.condicao = lambda t: t >= pausa - 4
+        self.morno.zerar()
         self.quente.zerar()
         self.frio.zerar()
 
@@ -1281,8 +1301,26 @@ class Contramedidas:
     def retomar_todos(self):
         return [(pid, self.retomar(pid)) for pid in list(self.pausados)]
 
+    def baixar(self, procs, protegido=None, eu=None):
+        """Etapa gentil, antes da pausa: a aba de navegador que mais pesa vai para a fila de trás (nice 10).
+        Não congela nada, não precisa de foco e nunca repete o mesmo processo."""
+        lista = [p for p in candidatos(procs, protegido, eu, nunca=self.nunca)
+                 if eh_navegador(p) and self.priorizados.get(p.pid) != p.inicio and self.peso(p) >= CPU_MIN]
+        alvo = max(lista, key=self.peso, default=None)
+        if alvo is None:
+            return None
+        self.priorizados[alvo.pid] = alvo.inicio   # marca mesmo se falhar: não insiste
+        try:
+            self.nice(alvo.pid, NICE_NAVEGADOR)
+        except OSError:
+            return None
+        return alvo
+
     def limpar(self, procs):
         """Esquece quem morreu ou foi retomado por fora."""
+        for pid, inicio in list(self.priorizados.items()):
+            if pid not in procs or procs[pid].inicio != inicio:
+                del self.priorizados[pid]
         for pid, (nome, inicio) in list(self.pausados.items()):
             p = procs.get(pid)
             if p is None or p.inicio != inicio or p.estado not in 'Tt':
@@ -1292,12 +1330,17 @@ class Contramedidas:
                 self.salvar()
 
     def passo(self, temp, procs, agora, protegido=None, eu=None, pausar_ok=True, foco=None):
-        """Um ciclo: devolve [('pausou'|'retomou', pid, nome)]. `foco` é uma função que diz o pid da janela
+        """Um ciclo: devolve [('pausou'|'retomou'|'baixou', pid, nome)]. `foco` é uma função que diz o pid da janela
         em uso; só é chamada na hora de pausar, que é rara."""
         self.limpar(procs)
         self.suavizar(procs)
         quente, frio = self.quente.alimentar(temp, agora), self.frio.alimentar(temp, agora)
         eventos = []
+        if self.morno.alimentar(temp, agora):
+            alvo = self.baixar(procs, protegido, eu)
+            if alvo:
+                eventos.append(('baixou', alvo.pid, alvo.nome))
+                self.morno.zerar()   # o próximo (se houver) só depois de mais 10s
         if quente and pausar_ok and len(self.pausados) < self.maximo:
             alvo = escolher_alvo(procs, protegido, eu, nunca=self.nunca, foco=foco() if callable(foco) else foco,
                                  peso=self.peso)
@@ -4215,6 +4258,9 @@ class Janela(Adw.ApplicationWindow):
         pausar_ok = not self.energia_ok or self.freio.no_maximo()
         for acao, pid, nome in self.contra.passo(cpu, self.procs, time.monotonic(), self.protegido, pausar_ok=pausar_ok,
                                                  foco=self.pid_em_foco):
+            if acao == 'baixou':   # invisível para quem usa: só entra no log, sem aviso nem notificação
+                registrar(f'prioridade de {nome} (pid {pid}) reduzida a {cpu}°C')
+                continue
             registrar(f'{acao} {nome} (pid {pid}) a {cpu}°C')
             if self.get_visible():
                 self.avisar(f'{nome} pausado a {cpu}°C' if acao == 'pausou' else f'{nome} voltou a {cpu}°C',

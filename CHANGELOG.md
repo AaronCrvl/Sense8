@@ -2,6 +2,11 @@
 
 As versões seguem os dias do [plano](docs/plano.md). O detalhe de cada mudança está no histórico do git.
 
+## [Próxima]
+
+### Adicionado
+- Contramedida de **prioridade de navegador**: a aba (Firefox/Zen/Chromium) que mais pesa recebe `nice` 10 quando a CPU esquenta, antes de qualquer pausa. Sem root, sem congelar a aba. Ver [contramedidas](docs/contramedidas.md).
+
 ## [1.3.2]
 
 ### Adicionado

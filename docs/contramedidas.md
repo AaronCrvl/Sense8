@@ -1,6 +1,6 @@
 # Contramedidas
 
-Meu notebook esquenta fácil, então a ideia aqui é simples: antes de a CPU chegar no limite, o Sense8 tenta resolver sozinho, do jeito menos chato possível. Primeiro ele freia a CPU; só se não adiantar é que ele pausa algum processo. E tudo volta sozinho quando esfria.
+Meu notebook esquenta fácil, então a ideia aqui é simples: antes de a CPU chegar no limite, o Sense8 tenta resolver sozinho, do jeito menos chato possível. Primeiro ele freia a CPU e baixa a prioridade da aba de navegador mais pesada; só se não adiantar é que ele pausa algum processo. E tudo volta sozinho quando esfria.
 
 As contramedidas começam desligadas. Você liga no rodapé da janela (ou pela barra).
 
@@ -27,6 +27,16 @@ O `Freio` limita a frequência máxima da CPU em três degraus: **3,0 GHz → 2,
 Enquanto o freio não estiver no último degrau, nenhum processo é pausado (`pausar_ok`). Na prática, o freio resolve quase sempre e ninguém precisa parar.
 
 Se o app tinha um perfil de energia escolhido (Economia, por exemplo), o freio usa o menor entre os dois limites. Ao sair, o freio é sempre solto.
+
+## 1.5. Prioridade da aba de navegador
+
+Quando a CPU fica 10 s a partir de `pausa - 4` (o mesmo gatilho do freio), o Sense8 procura a **aba de navegador** que mais pesa e sobe o `nice` dela para 10. É o jeito gentil: nada é congelado, então chamada de voz e download continuam. A aba quente passa a ceder CPU ao resto do sistema.
+
+- Reconhece processo de aba de Firefox/Zen (`-contentproc ... tab`) e de Chromium (`--type=renderer` em chrome, brave, chromium, msedge, vivaldi, opera). O processo principal do navegador fica de fora.
+- Vale para o navegador em foco também (a aba que esquenta quase sempre é a que você está usando), por isso não passa pela proteção de janela em foco.
+- Mexe em todas as threads do processo, sem root. Sem root só dá para **subir** o nice: ele vale até o processo morrer.
+- Um processo recebe uma vez só; o próximo alvo, se houver, só depois de mais 10 s de calor. "Nunca pausar" também vale aqui.
+- Não aparece aviso nem notificação, só uma linha no log (`prioridade de ... reduzida`), com marca laranja no gráfico.
 
 ## 2. Pausa com SIGSTOP
 
