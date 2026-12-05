@@ -109,5 +109,16 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(j.em_loop, {})
 
 
+class TestResumo(unittest.TestCase):
+    def test_resumo_guarda_so_24_horas(self):
+        f, agora = os.path.join(PASTA, 'resumo-teste.json'), time.time()
+        m.salvar_resumo([(50, 45, agora - 25 * 3600), (51, 46, agora - 60), (52, 47, agora)], f)
+        self.assertEqual([c for c, _, _ in m.carregar_resumo(f)], [51, 52])
+        os.remove(f)
+
+    def test_juntar_pelo_fim(self):
+        self.assertEqual(m.juntar(list(range(12)), 5, lambda c: c[-1]), [6, 11])
+
+
 if __name__ == '__main__':
     unittest.main()

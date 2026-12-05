@@ -2,6 +2,14 @@
 
 As versões seguem os dias do [plano](docs/plano.md). O detalhe de cada mudança está no histórico do git.
 
+## [1.3.2]
+
+### Adicionado
+- Janelas de **1 h** e **24 h** no gráfico. Saem de um resumo com a média de cada minuto (1.440 pontos, salvo em `resumo.json` a cada 10 min e ao fechar); as de 1 a 15 min continuam com as leituras de 3 s. Nas 24 h a linha junta de 5 em 5 minutos (288 pontos), então o desenho continua leve.
+
+### Corrigido
+- Popovers de Energia e Contramedidas mudavam de tamanho a cada leitura (rótulo com quebra sem largura máxima): o clique para fechar falhava às vezes e a janela engasgava.
+
 ## [1.3.1]
 
 ### Adicionado

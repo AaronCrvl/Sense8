@@ -41,6 +41,8 @@ AUTOSTART = os.path.expanduser('~/.config/autostart/io.github.aaroncrvl.MonitorT
 INTERVALO = 3          # segundos
 PONTOS = 20            # 20 x 3s = último minuto
 HISTORICO = 300        # 300 x 3s = 15 minutos
+RESUMO = os.path.expanduser('~/.local/state/monitor-temperatura/resumo.json')
+RESUMO_MAX = 1440      # uma média por minuto = 24 horas (1 h e 24 h saem daqui, não das leituras de 3 s)
 LIMITE = 86
 MODOS = ['Normal', 'Jogo', 'Logs']
 NOMES_MODO = {'Normal': 'Principal', 'Jogo': 'Jogo', 'Logs': 'Logs'}   # 'Normal' por dentro, 'Principal' na tela
@@ -94,7 +96,7 @@ ATALHOS = [
     ('Janela', [('win.atalhos', '<Ctrl>question', 'Atalhos de teclado'), ('win.fechar', '<Ctrl>w', 'Fechar a janela'),
                 ('win.sair', '<Ctrl>q', 'Sair de vez')]),
 ]
-JANELAS = {1: '1 min', 5: '5 min', 15: '15 min'}
+JANELAS = {1: '1 min', 5: '5 min', 15: '15 min', 60: '1 h', 1440: '24 h'}
 TAMANHOS = {'Normal': (760, 600), 'Jogo': (400, 700), 'Logs': (560, 680)}
 ESTADO_DISTRACOES = os.path.expanduser('~/.local/state/monitor-temperatura/distracoes.json')
 ESTADO_TRAVADOS = os.path.expanduser('~/.local/state/monitor-temperatura/travados.json')
@@ -883,6 +885,29 @@ def salvar_historico(historico, arquivo=None, horas=None):
         json.dump({'salvo_em': time.time(), 'temps': list(historico), 'horas': list(horas or [])}, f)
 
 
+def carregar_resumo(arquivo=None):
+    """Médias por minuto das últimas 24 h, como [(cpu, gpu, hora)]; o que passou de 24 h fica de fora."""
+    try:
+        with open(arquivo or RESUMO) as f:
+            linhas = json.load(f)
+        corte = time.time() - RESUMO_MAX * 60
+        return [(int(c), int(g), float(h)) for c, g, h in linhas if h > corte]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def salvar_resumo(linhas, arquivo=None):
+    arquivo = arquivo or RESUMO
+    os.makedirs(os.path.dirname(arquivo), exist_ok=True)
+    with open(arquivo, 'w') as f:
+        json.dump([[c, g, round(h)] for c, g, h in linhas], f, separators=(',', ':'))
+
+
+def juntar(serie, k, f):
+    """Junta a série de k em k a partir do fim (o pedaço incompleto mais velho fica de fora)."""
+    return [f(serie[i:i + k]) for i in range(len(serie) % k, len(serie), k)]
+
+
 def bandeja_rodando():
     for d in os.listdir('/proc'):
         if d.isdigit():
@@ -1365,6 +1390,7 @@ class Grafico(Gtk.DrawingArea):
         super().__init__()
         self.historico, self.pontos, self.linhas, self.horas = historico, pontos, linhas, horas
         self.extra, self.mostrar_extra = extra, False   # segunda linha (GPU), alinhada pela direita
+        self.intervalo, self.agrupar = INTERVALO, 1     # segundos entre pontos; nas 24 h junta de 5 em 5 minutos
         self.marcas, self.foto = [], None              # eventos [(hora, cor)] e o retrato quando congelado
         self.mouse = None
         self.set_content_height(altura)
@@ -1439,13 +1465,13 @@ class Grafico(Gtk.DrawingArea):
         x0 = largura - passo * (len(pontos) - 1)
         x_fim = x0 + (len(pontos) - 1) * passo
         if grande and horas:   # horas de relógio embaixo: de 15 s em 15 s no gráfico de 1 min, de 1 min no de 5...
-            total = (self.pontos - 1) * INTERVALO
-            degrau = 15 if total <= 60 else 60 if total <= 300 else 180
+            total = (self.pontos - 1) * self.intervalo
+            degrau = 15 if total <= 60 else 60 if total <= 300 else 180 if total <= 900 else 600 if total <= 3600 else 3 * 3600
             t_fim = horas[-1]
             t = (t_fim // degrau) * degrau
             cr.set_font_size(10)
             while t > t_fim - total:
-                mx = x_fim - (t_fim - t) / INTERVALO * passo
+                mx = x_fim - (t_fim - t) / self.intervalo * passo
                 rotulo = time.strftime('%H:%M:%S' if degrau < 60 else '%H:%M', time.localtime(t))
                 w = cr.text_extents(rotulo).x_advance
                 if 4 <= mx - w / 2 and mx + w / 2 <= largura - 4:
@@ -1458,7 +1484,7 @@ class Grafico(Gtk.DrawingArea):
         # marcas dos eventos (freio, pausas, alertas): traço vertical discreto e um ponto em cima
         t_fim = horas[-1] if horas else time.time()
         for quando, cor, *_ in self.marcas:
-            mx = x_fim - (t_fim - quando) / INTERVALO * passo
+            mx = x_fim - (t_fim - quando) / self.intervalo * passo
             if 0 <= mx <= largura:
                 cr.set_source_rgba(*cor, 0.13)
                 cr.set_line_width(1)
@@ -1574,9 +1600,15 @@ class Grafico(Gtk.DrawingArea):
             cr.show_text(rotulo)
 
     def dados(self):
-        pontos = list(self.historico)[-self.pontos:]
+        n = self.pontos * self.agrupar
+        pontos = list(self.historico)[-n:]
         horas = list(self.horas)[-len(pontos):] if self.horas else []
-        extra = list(self.extra)[-self.pontos:] if self.extra is not None else []
+        extra = list(self.extra)[-n:] if self.extra is not None else []
+        if self.agrupar > 1:
+            k = self.agrupar
+            pontos = juntar(pontos, k, lambda c: round(sum(c) / len(c)))
+            horas = juntar(horas, k, lambda c: c[-1])
+            extra = juntar(extra, k, lambda c: round(sum(c) / len(c)))
         return pontos, horas, extra
 
     def congelar(self, sim):
@@ -1605,7 +1637,7 @@ class Grafico(Gtk.DrawingArea):
         """Linha, ponto e balão com temperatura x hora no ponto mais perto do mouse."""
         i = max(0, min(len(pontos) - 1, round((self.mouse - x0) / passo)))
         px, v = x0 + i * passo, pontos[i]
-        quando = horas[i] if len(horas) == len(pontos) else time.time() - (len(pontos) - 1 - i) * INTERVALO
+        quando = horas[i] if len(horas) == len(pontos) else time.time() - (len(pontos) - 1 - i) * self.intervalo
 
         cr.set_source_rgba(0.5, 0.5, 0.5, 0.55)
         cr.set_line_width(1)
@@ -1622,7 +1654,7 @@ class Grafico(Gtk.DrawingArea):
         j = i - (len(pontos) - len(extra))
         gpu = f'  ·  GPU {extra[j]}°C' if self.mostrar_extra and 0 <= j < len(extra) else ''
         perto = min(self.marcas, key=lambda m: abs(m[0] - quando), default=None)
-        fato = f'  ·  {perto[2][:40]}' if perto and len(perto) > 2 and abs(perto[0] - quando) <= INTERVALO * 1.5 else ''
+        fato = f'  ·  {perto[2][:40]}' if perto and len(perto) > 2 and abs(perto[0] - quando) <= self.intervalo * 1.5 else ''
         texto = f'{v}°C{gpu}  ·  {time.strftime("%H:%M:%S", time.localtime(quando))}{fato}'
         cr.select_font_face('Cantarell', 0, 1)
         cr.set_font_size(12)
@@ -1888,6 +1920,10 @@ class Janela(Adw.ApplicationWindow):
         self.comp_quente = {c: Sustentado(lambda t, c=c: t >= self.lim[c], 30) for c in ('gpu', 'nvme')}
         self.avisou_comp = set()
         self.gpus = deque(maxlen=HISTORICO)
+        resumo = carregar_resumo()
+        self.r_cpu = deque((c for c, _, _ in resumo), maxlen=RESUMO_MAX)
+        self.r_gpu = deque((g for _, g, _ in resumo), maxlen=RESUMO_MAX)
+        self.r_horas = deque((h for _, _, h in resumo), maxlen=RESUMO_MAX)
         self.sessao, self.mini, self.avisou_som, self.ultimo_arquivo = None, False, False, None
         self.linhas_distracao, self.chave_distracoes = [], None
         self.fps, self.uso_gpu = None, None
@@ -3566,6 +3602,7 @@ class Janela(Adw.ApplicationWindow):
         textos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
         textos.append(Gtk.Label(label='Contramedidas automáticas', xalign=0))
         self.lbl_contra = self.rotulo('', 'suave')
+        self.lbl_contra.set_max_width_chars(40)   # sem teto, o texto que muda a cada leitura estica e mexe o popover
         textos.append(self.lbl_contra)
         self.textos_contra = textos
         linha.append(textos)
@@ -3589,6 +3626,7 @@ class Janela(Adw.ApplicationWindow):
         textos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
         textos.append(Gtk.Label(label='Modo de energia', xalign=0))
         self.lbl_energia = self.rotulo('', 'suave')
+        self.lbl_energia.set_max_width_chars(40)   # idem: popover pulando de tamanho perdia o clique e travava
         textos.append(self.lbl_energia)
         self.textos_energia = textos
         energia.append(textos)
@@ -3870,7 +3908,15 @@ class Janela(Adw.ApplicationWindow):
 
     def janela_escolhida(self, botao, minutos):
         if botao.get_active():
-            self.grafico_g.pontos = minutos * 60 // INTERVALO
+            g = self.grafico_g
+            if minutos <= 15:
+                g.historico, g.horas, g.extra, g.intervalo, g.agrupar = self.historico, self.horas, self.gpus, INTERVALO, 1
+                g.pontos = minutos * 60 // INTERVALO
+            else:   # 1 h: uma média por minuto; 24 h: de 5 em 5 minutos (288 pontos, a linha continua leve)
+                g.agrupar = 1 if minutos <= 60 else 5
+                g.historico, g.horas, g.extra, g.intervalo = self.r_cpu, self.r_horas, self.r_gpu, 60 * g.agrupar
+                g.pontos = minutos // g.agrupar
+            g.queue_draw()
             self.config['janela_grafico'] = minutos
             salvar_config(self.config)
             if hasattr(self, 'modo'):
@@ -4128,9 +4174,22 @@ class Janela(Adw.ApplicationWindow):
         argv = [sys.executable, os.path.abspath(__file__)] + ([] if self.get_visible() else ['--segundo-plano'])
         os.execv(sys.executable, argv)
 
-    def guardar(self):
+    def resumir(self):
+        """Fecha o minuto: média das últimas 20 leituras vira um ponto das janelas de 1 h e 24 h."""
+        ultimas = list(self.historico)[-20:]
+        if not ultimas:
+            return
+        gpus = list(self.gpus)[-20:] or ultimas
+        self.r_cpu.append(round(sum(ultimas) / len(ultimas)))
+        self.r_gpu.append(round(sum(gpus) / len(gpus)))
+        self.r_horas.append(time.time())
+
+    def guardar(self, resumo=True):
         try:
             salvar_historico(self.historico, horas=self.horas)
+            if resumo and self.r_horas and self.r_horas[-1] != getattr(self, 'resumo_salvo', None):
+                salvar_resumo(zip(self.r_cpu, self.r_gpu, self.r_horas))
+                self.resumo_salvo = self.r_horas[-1]
             self.diario.salvar()
         except OSError:
             traceback.print_exc()
@@ -4283,7 +4342,8 @@ class Janela(Adw.ApplicationWindow):
             if self.ticks % 10 == 1:   # a cada 30 s
                 self.vigiar_bateria(bateria())
             if self.ticks % 20 == 0:   # a cada minuto
-                self.guardar()
+                self.resumir()
+                self.guardar(resumo=self.ticks % 200 == 0)   # o resumo de 24 h vai pro disco a cada 10 min (e ao fechar)
                 self.vigiar_memoria()
             if hasattr(self, 'modo'):
                 if self.ticks % 20 == 0:
@@ -4389,6 +4449,7 @@ class Janela(Adw.ApplicationWindow):
                 textos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
                 textos.append(Gtk.Label(label=nome, xalign=0, ellipsize=Pango.EllipsizeMode.END))
                 detalhe = self.rotulo('', 'suave')
+                detalhe.set_max_width_chars(36)
                 textos.append(detalhe)
                 self.detalhes_pausados.append((detalhe, pid))
                 linha.append(textos)
