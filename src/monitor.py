@@ -1089,7 +1089,8 @@ def mesmo_processo(pid, inicio):
 
 def eh_claude(p):
     exe = p.cmd.split(' ', 1)[0]
-    return p.nome == 'claude' or os.path.basename(exe) == 'claude' or '/claude/versions/' in exe
+    return (p.nome in ('claude', 'claude-desktop') or os.path.basename(exe) == 'claude' or '/claude/versions/' in exe
+            or exe.startswith('/usr/lib/claude-desktop/'))   # o app de desktop: pausado, a conversa inteira congela
 
 
 def de_sessao(p):

@@ -65,6 +65,15 @@ class TestAlvo(unittest.TestCase):
         self.assertIsNone(m.escolher_alvo(procs, eu=0, foco=20))
         self.assertEqual(m.escolher_alvo(procs, eu=0).pid, 21)
 
+    def test_app_do_claude_e_os_filhos_nunca_sao_pausados(self):
+        exe = '/usr/lib/claude-desktop/claude-desktop'
+        procs = {40: P(40, 1, 'claude-desktop', 'S', 1, 30, 0, m.UID, exe),
+                 41: P(41, 40, 'claude-desktop', 'R', 1, 90, 0, m.UID, exe + ' --type=renderer'),
+                 42: P(42, 40, 'chrome_crashpad', 'S', 1, 10, 0, m.UID, '/usr/lib/claude-desktop/chrome_crashpad_handler'),
+                 43: P(43, 40, 'bash', 'S', 1, 0, 0, m.UID, 'bash'),
+                 44: P(44, 43, 'node', 'R', 1, 80, 0, m.UID, 'node servidor.js')}
+        self.assertEqual(m.candidatos(procs, eu=0), [])
+
     def test_jogo_do_wine(self):
         procs = {30: P(30, 1, 'explorer.exe', 'S', 1, 2, 0, m.UID, 'C:\\windows\\explorer.exe'),
                  31: P(31, 1, 'Hollow.exe', 'R', 1, 70, 0, m.UID, 'Z:\\games\\Hollow.exe')}
