@@ -10,6 +10,7 @@ As versões seguem os dias do [plano](docs/plano.md). O detalhe de cada mudança
 - **Mostrar detalhes** (Ctrl+D): gaveta, janelas de tempo, medidores e números técnicos só aparecem quando pedidos.
 - O gráfico ganhou três faixas de cor; na tela simples elas têm nome (Normal, Quente, Muito quente).
 - **Anel térmico** em volta do rosto, com um risco onde começa a pausa.
+- Releases no GitHub criadas sozinhas a partir deste changelog (`ferramentas/releases.py`).
 - `CLAUDE.md` com o mapa do código e `ferramentas/foto.py`, que fotografa a janela sem roubar o foco.
 
 ### Mudado
