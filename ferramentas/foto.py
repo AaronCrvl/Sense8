@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Renderiza a janela do Sense8 em PNG sem aparecer na tela nem pegar foco (X11).
 uso: ferramentas/foto.py <saida_dir> <cenario...>   cenário = modo[:opção=valor,...]
-     modos: Normal, Jogo, Logs.  gaveta=<subaba> abre a gaveta do Principal.  ATRASO=ms muda a espera por foto.
+     modos: Normal, Jogo, Logs.  detalhes=sim mostra o técnico.  gaveta=<subaba> abre a gaveta do Principal.  ATRASO=ms muda a espera por foto.
 Roda com um HOME temporário: não lê nem grava a config e o histórico de quem chama."""
 import ctypes, os, shutil, subprocess, sys, tempfile
 saida, cenarios = os.path.abspath(sys.argv[1]), sys.argv[2:]
@@ -72,7 +72,9 @@ class App(m.App):
         for par in filter(None, opcoes.split(',')):
             k, _, v = par.partition('=')
             acao = w.lookup_action(k)
-            if acao and acao.get_state() is not None: acao.change_state(GLib.Variant('s', v))
+            estado = acao.get_state() if acao else None
+            if estado is not None and estado.get_type_string() == 'b': acao.change_state(GLib.Variant('b', v == 'sim'))
+            elif estado is not None: acao.change_state(GLib.Variant('s', v))
             elif acao: acao.activate(None)
         w.botoes_modo[modo].set_active(True)
         gaveta = dict(p.partition('=')[::2] for p in opcoes.split(',')).get('gaveta')

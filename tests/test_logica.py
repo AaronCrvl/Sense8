@@ -120,16 +120,23 @@ class TestResumo(unittest.TestCase):
         self.assertEqual(m.juntar(list(range(12)), 5, lambda c: c[-1]), [6, 11])
 
 
-class TestNucleos(unittest.TestCase):
-    def test_uso_por_thread_ignora_o_total(self):
-        antes = m.ler_nucleos('cpu  9 9 9 9 9 9 9 9\ncpu0 10 0 10 70 10 0 0 0\ncpu1 0 0 0 100 0 0 0 0\nintr 1\n')
-        agora = m.ler_nucleos('cpu0 100 0 10 80 10 0 0 0\ncpu1 0 0 0 200 0 0 0 0\n')
-        self.assertEqual(m.uso_nucleos(antes, agora), [90.0, 0.0])
+class TestLeituraSimples(unittest.TestCase):
+    def proc(self, pid, nome, cpu, cmd='', uid=1000):
+        return P(pid, 1, nome, 'S', 1, cpu, 0, uid, cmd)
 
-    def test_resumo_aponta_o_nucleo_no_talo(self):
-        self.assertIn('não divide bem', m.resumo_nucleos([100] + [10] * 15))
-        self.assertTrue(m.resumo_nucleos([20, 40]).startswith('Média 30%'))
-        self.assertEqual(m.resumo_nucleos([]), 'Medindo…')
+    def test_quem_usa_soma_o_programa_e_da_nome_de_gente(self):
+        procs = [self.proc(1, 'java', 320, 'java -cp minecraft.jar'), self.proc(2, 'brave', 40), self.proc(3, 'brave', 40),
+                 self.proc(4, 'bash', 1), self.proc(5, 'rngd', 48, uid=0)]
+        topo, total = m.quem_usa(procs, 16, 1000)
+        self.assertEqual(topo, [('Minecraft', 20.0), ('Brave', 5.0), ('Sistema', 3.0)])
+        self.assertAlmostEqual(total, 28.0625)
+
+    def test_situacao_diz_o_que_o_app_esta_fazendo(self):
+        self.assertEqual(m.situacao(55, 84)[0], 'Tudo tranquilo')
+        self.assertEqual(m.situacao(78, 84)[0], 'Esquentando')
+        self.assertEqual(m.situacao(82, 84, freio=1)[0], 'Segurando o calor')
+        self.assertIn('2 programas', m.situacao(88, 84, freio=2, pausados=2)[0])
+        self.assertIn('desligadas', m.situacao(90, 84, ligada=False)[1])
 
 
 if __name__ == '__main__':

@@ -15,9 +15,9 @@ grep -nE '^    def |^    # (end)?region' src/monitor.py    # métodos da janela
 |---|---|
 | Limites, listas de quem nunca pausa | constantes no topo |
 | Temas e estilo | `TEMAS_CSS`, `CSS` |
-| Sensores, núcleos, bateria, energia, freio | regions `Núcleos`, `Bateria`, `Energia` |
+| Sensores, bateria, energia, freio; frases e nomes da tela simples | regions `Leitura simples`, `Bateria`, `Energia` |
 | Quem é pausado | regions `Processos` e `Contramedidas` |
-| Desenhos em cairo | `Grafico`, `AnelTermico`, `MapaNucleos`, `FaixaDia` |
+| Desenhos em cairo | `Grafico`, `AnelTermico`, `UsoProgramas`, `FaixaDia` |
 | Telas | `pagina_principal`, `pagina_jogo`, `pagina_logs`, `atualizar_telas` |
 
 O estado atual do app rodando está em `~/.local/state/monitor-temperatura/agora.json` e o que ele fez em `guarda.log`.
@@ -26,7 +26,7 @@ O estado atual do app rodando está em `~/.local/state/monitor-temperatura/agora
 
 ```bash
 python3 -m unittest                                           # testes, sem tela
-ferramentas/foto.py <saida> Jogo Normal:gaveta=nucleos        # PNG da janela, sem roubar foco
+ferramentas/foto.py <saida> Jogo Normal:detalhes=sim        # PNG da janela, sem roubar foco
 ./install.sh                                                  # instala; a instância em 2º plano só muda depois de reiniciar
 ```
 
@@ -37,6 +37,7 @@ ferramentas/foto.py <saida> Jogo Normal:gaveta=nucleos        # PNG da janela, s
 - Leveza é requisito: meça CPU e PSS antes e depois. Animação redesenha a janela inteira.
 - Aba nova ou rótulo grande pode alargar a janela mínima: confira com a foto.
 - Toda lógica nova fica em função pura, com teste.
+- A tela padrão é simples, sem jargão: informação técnica só atrás de "Mostrar detalhes".
 
 ## Commits
 

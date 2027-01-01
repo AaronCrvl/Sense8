@@ -31,10 +31,10 @@ class TestTextos(unittest.TestCase):
         self.assertEqual(logs[0]['texto'], 'Parada de aplicação: brave (core dump)')
 
     def test_insight_aponta_o_gargalo(self):
-        self.assertIn('throttle', m.insight(70, 84, nivel_freio=1, mhz_freio=3000))
+        self.assertIn('mais lento', m.insight(70, 84, nivel_freio=1, mhz_freio=3000))
         self.assertIn('placa de vídeo', m.insight(70, 84, uso_gpu=98))
-        self.assertIn('gargalo é a CPU', m.insight(70, 84, uso_gpu=40, cpu_jogo=120))
-        self.assertIn('teto da tela', m.insight(70, 84, fps=60, hz=60))
+        self.assertIn('processador é que está segurando', m.insight(70, 84, uso_gpu=40, cpu_jogo=120))
+        self.assertIn('tela já mostra', m.insight(70, 84, fps=60, hz=60))
         self.assertTrue(m.insight(60, 84).startswith('Tudo folgado'))
         self.assertIn('tomada', m.insight(70, 84, uso_gpu=99, na_bateria=True))
         self.assertNotIn('shader', m.insight(70, 84, na_bateria=True, jogando=False))

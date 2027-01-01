@@ -50,7 +50,7 @@ APELIDOS_MODO = {'Gráfico': 'Normal', 'Principal': 'Normal'}           # nomes 
 ICONES_MODO = {'Normal': 'x-office-presentation-symbolic',
                'Jogo': 'applications-games-symbolic', 'Logs': 'io.github.aaroncrvl.Sense8-logs-symbolic'}
 ICONE_SONECA = 'io.github.aaroncrvl.Sense8-soneca-symbolic'
-CARTOES = ['hoje', 'semana', 'bateria', 'processos', 'nucleos', 'eventos', 'guarda']   # subabas da gaveta, nesta ordem
+CARTOES = ['hoje', 'semana', 'bateria', 'processos', 'eventos', 'guarda']   # subabas da gaveta, nesta ordem
 TEMAS = {'sistema': ('Seguir o sistema', Adw.ColorScheme.DEFAULT), 'claro': ('Claro', Adw.ColorScheme.FORCE_LIGHT),
          'escuro': ('Escuro', Adw.ColorScheme.FORCE_DARK), 'grafite': ('Grafite', Adw.ColorScheme.FORCE_DARK),
          'meia_noite': ('Meia-noite', Adw.ColorScheme.FORCE_DARK), 'papel': ('Papel', Adw.ColorScheme.FORCE_LIGHT)}
@@ -81,7 +81,8 @@ COR_TERMICA = {'frio': '#4fae8a', 'morno': '#d9933f', 'quente': '#d95f52'}
 ATALHOS = [
     ('Modos', [("win.modo('Normal')", '<Ctrl>1', 'Principal'), ("win.modo('Jogo')", '<Ctrl>2', 'Modo Jogo'),
                ("win.modo('Logs')", '<Ctrl>3', 'Logs do sistema')]),
-    ('Principal e Jogo', [('win.gaveta', '<Ctrl>i', 'Abrir / fechar os detalhes embaixo do gráfico'),
+    ('Principal e Jogo', [('win.detalhes', '<Ctrl>d', 'Mostrar / esconder os detalhes técnicos'),
+                        ('win.gaveta', '<Ctrl>i', 'Abrir / fechar a gaveta embaixo do gráfico'),
                         ('win.congelar', '<Ctrl>p', 'Congelar / soltar o gráfico'),
                         ('win.salvar_grafico', '<Ctrl>s', 'Salvar o gráfico como imagem'),
                         ('win.mini', '<Ctrl>m', 'Modo mini, sempre no topo (Jogo)'),
@@ -261,6 +262,7 @@ levelbar.fina trough { min-height: 6px; }
 .medidor-nome { font-size: 11px; font-weight: 700; opacity: 0.55; min-width: 36px; }
 .medidor-valor { font-size: 15px; font-weight: 600; font-feature-settings: "tnum"; }
 .jogo-status { font-size: 13px; }
+.situacao { font-size: 17px; font-weight: 700; }
 .insight { padding: 8px 12px; border-radius: 14px; background-color: alpha(DESTAQUE, 0.10); }
 .modo-jogo button { padding: 2px 10px; min-height: 28px; }
 .log-origem { font-family: monospace; font-size: 11px; padding: 1px 8px; border-radius: 999px;
@@ -345,35 +347,50 @@ def sensor(nome):
     return None
 
 
-# region Núcleos
+# region Leitura simples
 
-def ler_nucleos(texto=None):
-    """[(total, parado)] em jiffies de cada thread, na ordem do /proc/stat."""
-    texto = (_ler('/proc/stat', '') or '') if texto is None else texto
-    nucleos = []
-    for linha in texto.splitlines():
-        if linha.startswith('cpu') and linha[3:4].isdigit():
-            v = [int(x) for x in linha.split()[1:9]]
-            nucleos.append((sum(v), v[3] + v[4]))   # parado = idle + iowait
-    return nucleos
+NOMES_AMIGAVEIS = {'brave': 'Brave', 'chrome': 'Chrome', 'chromium': 'Chromium', 'firefox': 'Firefox', 'zen': 'Zen',
+                   'Isolated Web Co': 'Navegador', 'Web Content': 'Navegador', 'code': 'VS Code', 'spotify': 'Spotify',
+                   'Xorg': 'Tela e janelas', 'Xwayland': 'Tela e janelas', 'gnome-shell': 'Tela e janelas'}
 
 
-def uso_nucleos(antes, agora):
-    """% ocupado de cada thread entre duas leituras."""
-    return [max(0.0, min(100.0, 100 * (1 - (p - pa) / (t - ta)))) if t > ta else 0.0
-            for (ta, pa), (t, p) in zip(antes, agora)]
+def nome_amigavel(p, uid=None):
+    """O nome que a pessoa reconhece: o jogo em vez de 'java', o navegador em vez do processo da aba."""
+    if eh_claude(p):
+        return 'Claude'
+    if p.nome == 'java':
+        return 'Minecraft' if 'minecraft' in p.cmd.lower() else 'Programa Java'
+    if p.nome in NOMES_AMIGAVEIS:
+        return NOMES_AMIGAVEIS[p.nome]
+    if uid is not None and p.uid != uid:
+        return 'Sistema'
+    return p.nome[:1].upper() + p.nome[1:]
 
 
-def resumo_nucleos(usos):
-    """Uma linha sobre a distribuição: é ela que mostra o jogo preso num núcleo só."""
-    if not usos:
-        return 'Medindo…'
-    media, cheios = sum(usos) / len(usos), sum(u >= 90 for u in usos)
-    if cheios and media < 50:
-        return f'{cheios} de {len(usos)} no talo e o resto folgado: o programa não divide bem o trabalho'
-    if cheios:
-        return f'{cheios} de {len(usos)} no talo · média {media:.0f}%'
-    return f'Média {media:.0f}% · o mais ocupado em {max(usos):.0f}%'
+def quem_usa(procs, nucleos, uid=None, n=3, minimo=2.0):
+    """([(nome, % do processador inteiro)] dos que mais usam, % total em uso). Soma os processos de cada programa."""
+    soma = {}
+    for p in procs:
+        nome = nome_amigavel(p, uid)
+        soma[nome] = soma.get(nome, 0.0) + p.cpu / nucleos
+    topo = sorted(((nome, v) for nome, v in soma.items() if v >= minimo), key=lambda x: -x[1])[:n]
+    return topo, min(100.0, sum(soma.values()))
+
+
+def situacao(cpu, pausa, freio=0, pausados=0, ligada=True):
+    """(título, explicação) em linguagem de gente: como está e o que o app está fazendo."""
+    if cpu is None:
+        return 'Sem leitura da temperatura', 'O sensor não respondeu'
+    if pausados:
+        quantos = f'{pausados} programas' if pausados > 1 else '1 programa'
+        return f'Muito quente: pausei {quantos}', 'Nada foi fechado. Volta sozinho quando esfriar'
+    if freio:
+        return 'Segurando o calor', 'Deixei o processador um pouco mais lento'
+    if cpu >= pausa:
+        return 'Muito quente', 'Se continuar, pauso o programa mais pesado' if ligada else 'As proteções estão desligadas'
+    if cpu >= pausa - 8:   # a mesma faixa que pinta o número de âmbar
+        return 'Esquentando', 'Ainda não preciso fazer nada'
+    return 'Tudo tranquilo', 'A temperatura está normal'
 
 # endregion
 
@@ -526,42 +543,37 @@ def insight(cpu, pausa, uso_gpu=None, cpu_jogo=None, nivel_freio=0, mhz_freio=No
             na_bateria=False, telas=1, modo_jogo=None, jogando=True):
     """Uma frase só, a mais útil agora: o que está segurando o desempenho (ou que está tudo folgado)."""
     if na_bateria and not jogando:
-        return 'Na bateria: o TLP limita CPU e GPU. Para jogar, ligue na tomada'
+        return 'Na bateria o notebook anda mais devagar. Para jogar, ligue na tomada'
     if na_bateria:
-        return 'Na bateria: o TLP limita CPU e GPU e o shader roda bem abaixo do normal. Ligue na tomada'
+        return 'Na bateria o jogo roda bem mais lento. Ligue na tomada'
     if nivel_freio and mhz_freio:
-        return f'CPU limitada a {ghz(mhz_freio)} pelo throttle: o FPS pode cair. Ventile o notebook ou use o Silencioso'
+        return 'Deixei o processador mais lento para esfriar: o jogo pode perder quadros. Vale ventilar o notebook'
     if cpu is not None and cpu >= pausa - 4:
-        return f'Perto do limite: em {pausa - 4}°C o throttle entra e segura a CPU'
+        return 'Perto de esquentar demais: posso deixar o processador mais lento'
     if ram >= 88:
-        return f'RAM em {ram:.0f}%: o jogo pode engasgar ao carregar. Feche abas ou pause uma distração'
+        return 'A memória está quase cheia: o jogo pode engasgar. Feche abas do navegador'
     if fps and hz and fps >= hz - 1:
-        return f'FPS no teto da tela ({hz} Hz): sobra desempenho. O Silencioso deixa mais frio sem perder quadros'
+        return 'A tela já mostra tudo que consegue. O modo Silencioso esfria sem você notar diferença'
     if uso_gpu is not None and uso_gpu >= 95:
         if modo_jogo != 'shaders' and cpu is not None and cpu >= pausa - 12:
-            return (f'GPU no máximo ({uso_gpu}%) e CPU a {cpu}°: o modo Shaders segura a CPU e '
-                    'deixa energia e calor para a GPU')
+            return 'A placa de vídeo está no limite. O modo Shaders dá mais folga para ela'
         if telas > 1:
-            return f'GPU no máximo ({uso_gpu}%) com {telas} telas ligadas: desligar a do notebook alivia a memória da GPU'
-        return f'GPU no máximo ({uso_gpu}%): o gargalo é a placa de vídeo. Baixar resolução ou sombras rende mais FPS'
+            return f'A placa de vídeo está no limite com {telas} telas ligadas: desligar a do notebook ajuda'
+        return 'A placa de vídeo está no limite: baixar a resolução ou as sombras deixa o jogo mais liso'
     if uso_gpu is not None and cpu_jogo is not None and cpu_jogo >= 90 and uso_gpu < 70:
-        return f'GPU folgada ({uso_gpu}%) e o jogo puxando {cpu_jogo:.0f}% de CPU: o gargalo é a CPU'
+        return 'O processador é que está segurando o jogo, não a placa de vídeo'
     if cpu is None:
         return 'Medindo…'
-    return f'Tudo folgado: CPU {cpu}°' + (f', GPU {uso_gpu}% ocupada' if uso_gpu is not None else '')
+    return 'Tudo folgado: pode jogar'
 
 
 # o que cada modo de jogo muda, para mostrar antes de escolher
 MODOS_JOGO = {
-    'nenhum': ('Não mexer', None, 'Fica o modo de energia de agora. O Sense8 só vigia e protege o jogo.'),
-    'economia': ('Silencioso', 'economia', 'CPU até 3,0 GHz · EPP economia · GPU em nível baixo. '
-                 'Menos calor e ventoinha, uns quadros a menos.'),
-    'shaders': ('Shaders', 'shaders', 'CPU até 3,0 GHz · EPP equilibrado · GPU automática. A CPU esfria e sobra '
-                'energia e calor para a GPU: o melhor para shader pesado na GPU integrada.'),
-    'equilibrado': ('Equilibrado', 'equilibrado', 'CPU sem limite · EPP equilibrado · GPU automática. '
-                    'O meio-termo para a maioria dos jogos.'),
-    'desempenho': ('Turbo', 'desempenho', 'CPU sem limite · EPP desempenho · GPU automática. '
-                   'Máximo de FPS, mas esquenta mais rápido e o throttle pode entrar antes.'),
+    'nenhum': ('Não mexer', None, 'Deixa o notebook como está. O Sense8 só vigia.'),
+    'economia': ('Silencioso', 'economia', 'Menos calor e ventoinha, um pouco menos fluido.'),
+    'shaders': ('Shaders', 'shaders', 'Segura o processador para sobrar força para a placa de vídeo. Bom para shaders.'),
+    'equilibrado': ('Equilibrado', 'equilibrado', 'O meio-termo: serve para a maioria dos jogos.'),
+    'desempenho': ('Turbo', 'desempenho', 'O mais rápido possível, mas esquenta mais.'),
 }
 
 BLOCOS = ' ▁▂▃▄▅▆▇█'
@@ -1422,7 +1434,7 @@ def retomar_esquecidos(arquivo=ESTADO):
 
 def ler_config():
     padrao = {'modo': 'Normal', 'janela_grafico': 5, 'contramedidas': False, 'contramedidas_jogo': True,
-              'ordem': list(CARTOES), 'minimizados': list(CARTOES), 'limites': {}, 'tema': 'sistema', 'destaque': 'pessego',
+              'ordem': list(CARTOES), 'minimizados': list(CARTOES), 'limites': {}, 'tema': 'sistema', 'destaque': 'pessego', 'detalhes': False,
               'segundo_plano': True, 'avisou_segundo_plano': False, 'bandeja': True,
               'animacoes': 'completas', 'transicao': 'deslizar', 'periodo_logs': 'Desde que ligou',
               'energia': False, 'perfil': 'auto', 'detalhes_heroi': False,
@@ -1478,6 +1490,7 @@ class Grafico(Gtk.DrawingArea):
         self.extra, self.mostrar_extra = extra, False   # segunda linha (GPU), alinhada pela direita
         self.intervalo, self.agrupar = INTERVALO, 1     # segundos entre pontos; nas 24 h junta de 5 em 5 minutos
         self.marcas, self.foto = [], None              # eventos [(hora, cor)] e o retrato quando congelado
+        self.simples = False                           # sem linhas, média, vale e marcas: só as faixas e a curva
         self.mouse = None
         self.set_content_height(altura)
         self.set_draw_func(self.desenhar)
@@ -1506,8 +1519,25 @@ class Grafico(Gtk.DrawingArea):
         def y(v):
             return altura - (max(30, min(95, v)) - 30) / 65 * altura
 
+        grande = altura > 150
+        pausa = self.faixas[1]
+        if grande:   # três faixas com nome: dá para ler o gráfico sem saber o que os graus significam
+            for baixo, alto, cor, nome in ((30, pausa - 8, COR_FRIO, 'Normal'), (pausa - 8, pausa, self.cor, 'Quente'),
+                                           (pausa, 95, COR_QUENTE, 'Muito quente')):
+                cr.set_source_rgba(*cor, 0.07)
+                cr.rectangle(0, y(alto), largura, y(baixo) - y(alto))
+                cr.fill()
+                if not self.simples:   # com as linhas de limite à mostra, os nomes ficariam em cima dos graus
+                    continue
+                cr.select_font_face('Cantarell', 0, 1)
+                cr.set_font_size(11)
+                cr.set_source_rgba(*cor, 0.9)
+                cr.move_to(10, y(alto) + 15)
+                cr.show_text(nome)
+            cr.select_font_face('Cantarell', 0, 0)
+
         # linhas de referência (limite e afins)
-        linhas = sorted(set(self.linhas), reverse=True)
+        linhas = [] if self.simples else sorted(set(self.linhas), reverse=True)
         cores = [(0.88, 0.11, 0.14), (0.96, 0.45, 0.1), (0.9, 0.65, 0.04)]
         cr.set_font_size(11)
         x_texto, y_anterior = 8, None
@@ -1523,10 +1553,9 @@ class Grafico(Gtk.DrawingArea):
                 cr.move_to(x_texto, y(v) - 4); cr.show_text(f'{v}°')
                 y_anterior = y(v)
         cr.set_dash([])
-        grande = altura > 150
         if grande:   # grade discreta a cada 10°, com o valor na direita (some perto das linhas de referência)
             cr.set_font_size(10)
-            for v in (40, 50, 60, 70, 80, 90):
+            for v in (() if self.simples else (40, 50, 60, 70, 80, 90)):
                 if any(abs(v - r) < 3 for r in linhas):
                     continue
                 cr.set_source_rgba(0.5, 0.5, 0.5, 0.07)
@@ -1536,21 +1565,23 @@ class Grafico(Gtk.DrawingArea):
                 rotulo = f'{v}°'
                 cr.move_to(largura - cr.text_extents(rotulo).x_advance - 8, y(v) - 3); cr.show_text(rotulo)
 
-        # da pausa para cima, um vermelho bem leve: dá para ver de longe quando a linha entra na zona quente
-        cr.set_source_rgba(*COR_QUENTE, 0.035)
-        cr.rectangle(0, 0, largura, y(self.faixas[1]))
-        cr.fill()
-
         if self.foto:
             pontos, horas, extra = self.foto
         else:
             pontos, horas, extra = self.dados()
         if len(pontos) < 2:
             return
-        passo = largura / (self.pontos - 1)
+        margem = 96 if grande and self.simples else 0   # os nomes das faixas não ficam embaixo da curva
+        passo = (largura - margem) / (self.pontos - 1)
         x0 = largura - passo * (len(pontos) - 1)
         x_fim = x0 + (len(pontos) - 1) * passo
-        if grande and horas:   # horas de relógio embaixo: de 15 s em 15 s no gráfico de 1 min, de 1 min no de 5...
+        if grande and self.simples:
+            cr.set_font_size(11)
+            cr.set_source_rgba(0.5, 0.5, 0.5, 0.8)
+            antes = f'há {round((self.pontos - 1) * self.intervalo / 60)} min'
+            cr.move_to(margem, altura - 6); cr.show_text(antes)
+            cr.move_to(largura - cr.text_extents('agora').x_advance - 10, altura - 6); cr.show_text('agora')
+        if grande and horas and not self.simples:   # horas de relógio embaixo: de 15 s em 15 s no gráfico de 1 min, de 1 min no de 5...
             total = (self.pontos - 1) * self.intervalo
             degrau = 15 if total <= 60 else 60 if total <= 300 else 180 if total <= 900 else 600 if total <= 3600 else 3 * 3600
             t_fim = horas[-1]
@@ -1569,7 +1600,7 @@ class Grafico(Gtk.DrawingArea):
 
         # marcas dos eventos (freio, pausas, alertas): traço vertical discreto e um ponto em cima
         t_fim = horas[-1] if horas else time.time()
-        for quando, cor, *_ in self.marcas:
+        for quando, cor, *_ in ([] if self.simples else self.marcas):
             mx = x_fim - (t_fim - quando) / self.intervalo * passo
             if 0 <= mx <= largura:
                 cr.set_source_rgba(*cor, 0.13)
@@ -1580,7 +1611,7 @@ class Grafico(Gtk.DrawingArea):
 
         cr.set_line_join(1)   # cairo.LINE_JOIN_ROUND
         cr.set_line_cap(1)    # cairo.LINE_CAP_ROUND
-        if self.mostrar_extra and len(extra) >= 2:
+        if self.mostrar_extra and not self.simples and len(extra) >= 2:
             gx0 = largura - passo * (len(extra) - 1)
             cr.set_line_width(1.5)
             cr.set_source_rgba(*COR_GPU, 0.75)
@@ -1611,12 +1642,13 @@ class Grafico(Gtk.DrawingArea):
         sumir.add_color_stop_rgba(0, 0, 0, 0, 1)
         sumir.add_color_stop_rgba(1, 0, 0, 0, 0.05)
         cr.mask(sumir)
-        cr.set_line_width(2.5 if self.pontos <= PONTOS else 2.1)
+        cr.set_line_width(3.5 if self.simples else 2.5 if self.pontos <= PONTOS else 2.1)
         cr.set_source(degrade(1))
         self.tracar(cr, xy, grande)
         cr.stroke()
         if grande:
-            self.desenhar_extremos(cr, largura, pontos, x0, x_fim, passo, y)
+            if not self.simples:
+                self.desenhar_extremos(cr, largura, pontos, x0, x_fim, passo, y)
             self.desenhar_agora(cr, largura, pontos, extra, x_fim, y)
         if self.mouse is not None:
             self.desenhar_dica(cr, largura, altura, pontos, x0, passo, y, horas, extra)
@@ -1646,7 +1678,7 @@ class Grafico(Gtk.DrawingArea):
         cr.arc(px, py, 10, 0, 2 * math.pi); cr.fill()
         cr.set_source_rgba(*cor, 1)
         cr.arc(px, py, 4.5, 0, 2 * math.pi); cr.fill()
-        texto = f'{v}°' + (f'  GPU {extra[-1]}°' if self.mostrar_extra and extra else '')
+        texto = f'{v}°' + (f'  GPU {extra[-1]}°' if self.mostrar_extra and not self.simples and extra else '')
         cr.select_font_face('Cantarell', 0, 1)
         cr.set_font_size(12)
         ext = cr.text_extents(texto)
@@ -1738,9 +1770,9 @@ class Grafico(Gtk.DrawingArea):
         cr.stroke()
 
         j = i - (len(pontos) - len(extra))
-        gpu = f'  ·  GPU {extra[j]}°C' if self.mostrar_extra and 0 <= j < len(extra) else ''
+        gpu = f'  ·  GPU {extra[j]}°C' if self.mostrar_extra and not self.simples and 0 <= j < len(extra) else ''
         perto = min(self.marcas, key=lambda m: abs(m[0] - quando), default=None)
-        fato = f'  ·  {perto[2][:40]}' if perto and len(perto) > 2 and abs(perto[0] - quando) <= self.intervalo * 1.5 else ''
+        fato = f'  ·  {perto[2][:40]}' if not self.simples and perto and len(perto) > 2 and abs(perto[0] - quando) <= self.intervalo * 1.5 else ''
         texto = f'{v}°C{gpu}  ·  {time.strftime("%H:%M:%S", time.localtime(quando))}{fato}'
         cr.select_font_face('Cantarell', 0, 1)
         cr.set_font_size(12)
@@ -1834,56 +1866,42 @@ class AnelTermico(Gtk.Overlay):
         cr.stroke()
 
 
-class MapaNucleos(Gtk.DrawingArea):
-    """Um bloco por thread, cheio de baixo para cima conforme o uso."""
-    POR_LINHA = 8
+class UsoProgramas(Gtk.Box):
+    """Quem está usando o processador, com nome: três linhas e o total."""
 
     def __init__(self):
-        super().__init__(has_tooltip=True, hexpand=True)
-        self.usos, self.antes = [], []
-        linhas = math.ceil((os.cpu_count() or 1) / self.POR_LINHA)
-        self.set_content_height(linhas * 34 + (linhas - 1) * 5)
-        self.set_draw_func(self.desenhar)
-        self.connect('query-tooltip', self.dica)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.add_css_class('cartao')
+        titulo = Gtk.Label(label='Quem está usando o processador', xalign=0)
+        titulo.add_css_class('titulo')
+        self.append(titulo)
+        self.linhas = []
+        for _ in range(3):
+            linha = Gtk.Box(spacing=12, visible=False)
+            nome = Gtk.Label(xalign=0, width_chars=16, max_width_chars=16, ellipsize=Pango.EllipsizeMode.END)
+            barra = Gtk.LevelBar(min_value=0, max_value=100, hexpand=True, valign=Gtk.Align.CENTER)
+            barra.add_css_class('fina')
+            for n in ('low', 'high', 'full'):
+                barra.remove_offset_value(n)
+            valor = Gtk.Label(xalign=1, width_chars=5)
+            valor.add_css_class('chip-valor')
+            for w in (nome, barra, valor):
+                linha.append(w)
+            self.append(linha)
+            self.linhas.append((linha, nome, barra, valor))
+        self.rodape = Gtk.Label(label='Medindo…', xalign=0, wrap=True)
+        self.rodape.add_css_class('suave')
+        self.append(self.rodape)
 
-    def ler(self):
-        agora = ler_nucleos()
-        if self.antes:
-            self.usos = uso_nucleos(self.antes, agora)
-            self.queue_draw()
-        self.antes = agora
-        return self.usos
-
-    def blocos(self, w, h):
-        linhas = math.ceil(len(self.usos) / self.POR_LINHA)
-        colunas = min(len(self.usos), self.POR_LINHA)
-        larg, alt = (w - 5 * (colunas - 1)) / colunas, (h - 5 * (linhas - 1)) / linhas
-        return [(i % colunas * (larg + 5), i // colunas * (alt + 5), larg, alt) for i in range(len(self.usos))]
-
-    def desenhar(self, area, cr, w, h):
-        if not self.usos:
-            return
-        texto = cor_texto(area)
-        for uso, (x, y, larg, alt) in zip(self.usos, self.blocos(w, h)):
-            arredondado(cr, x, y, larg, alt, 6)
-            cr.set_source_rgba(texto.red, texto.green, texto.blue, 0.07)
-            cr.fill_preserve()
-            cr.save()
-            cr.clip()
-            cor = COR_QUENTE if uso >= 90 else Grafico.cor if uso >= 50 else COR_FRIO
-            cr.set_source_rgba(*cor, 0.85)
-            cr.rectangle(x, y + alt * (1 - uso / 100), larg, alt * uso / 100)
-            cr.fill()
-            cr.restore()
-
-    def dica(self, area, x, y, teclado, dica):
-        if not self.usos:
-            return False
-        for i, (bx, by, larg, alt) in enumerate(self.blocos(area.get_width(), area.get_height())):
-            if bx <= x <= bx + larg and by <= y <= by + alt:
-                dica.set_text(f'Thread {i}: {self.usos[i]:.0f}% ocupada')
-                return True
-        return False
+    def mostrar(self, topo, total):
+        for i, (linha, nome, barra, valor) in enumerate(self.linhas):
+            linha.set_visible(i < len(topo))
+            if i < len(topo):
+                nome.set_label(topo[i][0])
+                barra.set_value(min(100, topo[i][1]))
+                valor.set_label(f'{topo[i][1]:.0f}%')
+        self.rodape.set_label('Medindo…' if not total else f'{total:.0f}% do processador em uso' if topo
+                              else f'Nada pesando agora ({total:.0f}% em uso)')
 
 
 class FaixaDia(Gtk.DrawingArea):
@@ -2122,6 +2140,7 @@ class Janela(Adw.ApplicationWindow):
         for pid, nome in retomar_esquecidos():
             registrar(f'retomou {nome} (pid {pid}) que ficou pausado da última vez')
 
+        self.botoes_detalhes = []
         caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         cabecalho = Adw.HeaderBar()
         self.titulo = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, hhomogeneous=False)
@@ -2190,6 +2209,7 @@ class Janela(Adw.ApplicationWindow):
 
         self.connect('close-request', self.fechar)
         self.acoes()
+        self.mostrar_detalhes(self.config['detalhes'])
         teclas = Gtk.EventControllerKey()
         teclas.connect('key-pressed', self.tecla)
         self.add_controller(teclas)
@@ -2250,6 +2270,7 @@ class Janela(Adw.ApplicationWindow):
             transicao.append(nome, f'win.transicao::{chave}')
         animacoes.append_section('Troca de modo', transicao)
         aparencia = Gio.Menu()
+        aparencia.append('Mostrar detalhes técnicos', 'win.detalhes')
         aparencia.append_submenu('Animações', animacoes)
         menu.append_section(None, aparencia)
         avisos = Gio.Menu()
@@ -2281,7 +2302,7 @@ class Janela(Adw.ApplicationWindow):
             self.add_action(a)
 
         acao('modo', lambda _a, v: self.botoes_modo[modo_valido(v.get_string())].set_active(True), 's')
-        acao('gaveta', lambda *_: self.modo == 'Normal' and self.abrir_gaveta(not self.revela_gaveta.get_reveal_child()))
+        acao('gaveta', lambda *_: self.atalho_gaveta())
         acao('limites', lambda *_: self.btn_limites.popup())
         acao('congelar', lambda *_: self.modo == 'Normal' and self.btn_congelar.set_active(not self.btn_congelar.get_active()))
         acao('salvar_grafico', lambda *_: self.modo == 'Normal' and self.salvar_grafico())
@@ -2298,6 +2319,7 @@ class Janela(Adw.ApplicationWindow):
         acao('atalhos', lambda *_: self.janela_atalhos())
         acao('fechar', lambda *_: self.close())
         acao('sair', lambda *_: self.sair())
+        estado('detalhes', self.config['detalhes'], self.detalhes_mudou)
         estado('tema', self.config['tema'], self.tema_mudou)
         estado('destaque', self.config['destaque'], self.tema_mudou)
         estado('segundo_plano', self.config['segundo_plano'], self.segundo_plano_mudou)
@@ -2311,6 +2333,15 @@ class Janela(Adw.ApplicationWindow):
         acao('aparencia', lambda *_: self.btn_aparencia.popup())
         for nome in ('aviso_bateria', 'aviso_componentes', 'aviso_loop'):
             estado(nome, self.config[nome], self.aviso_mudou)
+
+    def atalho_gaveta(self):
+        if self.modo != 'Normal':
+            return
+        if not self.config['detalhes']:   # pedir a gaveta é pedir os detalhes
+            self.lookup_action('detalhes').change_state(GLib.Variant('b', True))
+            self.abrir_gaveta(True)
+        else:
+            self.abrir_gaveta(not self.revela_gaveta.get_reveal_child())
 
     def aviso_mudou(self, a, valor):
         a.set_state(valor)
@@ -2859,9 +2890,17 @@ class Janela(Adw.ApplicationWindow):
         self.pil_cpu = self.pilula()
         self.pil_cpu.set_halign(Gtk.Align.START)
         estado.append(self.pil_cpu)
+        self.lbl_situacao = Gtk.Label(xalign=0, wrap=True)
+        self.lbl_situacao.add_css_class('situacao')
+        self.lbl_explica = Gtk.Label(xalign=0, wrap=True, max_width_chars=44)
+        self.lbl_explica.add_css_class('suave')
+        estado.append(self.lbl_situacao)
+        estado.append(self.lbl_explica)
         self.lbl_tendencia = Gtk.Label(xalign=0, visible=False)   # só aparece quando a temperatura está mudando
         self.lbl_tendencia.add_css_class('tendencia')
-        estado.append(self.lbl_tendencia)
+        self.lbl_tendencia_caixa = Gtk.Box()
+        self.lbl_tendencia_caixa.append(self.lbl_tendencia)
+        estado.append(self.lbl_tendencia_caixa)
         self.caixa_heroi.append(estado)
         janelas = Gtk.Box(valign=Gtk.Align.CENTER)
         janelas.add_css_class('linked')
@@ -2873,6 +2912,7 @@ class Janela(Adw.ApplicationWindow):
             janelas.append(b)
             self.botoes_janela[minutos] = b
         self.caixa_heroi.append(janelas)
+        self.janelas = janelas
         pagina.append(self.caixa_heroi)
 
         # o gráfico, com uma linha só de ferramentas embaixo
@@ -2883,6 +2923,7 @@ class Janela(Adw.ApplicationWindow):
         self.grafico_g.set_vexpand(True)
         cartao.append(self.grafico_g)
         ferramentas = Gtk.Box(spacing=6)
+        self.ferramentas = ferramentas
         cpu = Gtk.Label(label='● CPU')
         cpu.add_css_class('legenda-cpu')
         cpu.set_tooltip_text('A linha muda de cor: verde até a retomada, destaque no meio, vermelha passando da pausa')
@@ -2928,8 +2969,40 @@ class Janela(Adw.ApplicationWindow):
         minutos = self.config['janela_grafico'] if self.config['janela_grafico'] in JANELAS else 5
         self.botoes_janela[minutos].set_active(True)
 
-        pagina.append(self.gaveta())
+        self.uso_principal = UsoProgramas()
+        pagina.append(self.uso_principal)
+        self.gaveta_principal = self.gaveta()
+        pagina.append(self.gaveta_principal)
+        pagina.append(self.botao_detalhes())
         return pagina
+
+    def botao_detalhes(self):
+        b = Gtk.Button(halign=Gtk.Align.CENTER, action_name='win.detalhes')
+        b.add_css_class('flat')
+        self.botoes_detalhes.append(b)
+        return b
+
+    def mostrar_detalhes(self, sim):
+        """O padrão é o essencial; o técnico só aparece quando pedido."""
+        for w in (self.janelas, self.ferramentas, self.gaveta_principal, self.pil_cpu, self.lbl_tendencia_caixa,
+                  self.medidores_grade, self.pil_previsao_j):
+            w.set_visible(sim)
+        for w in (self.lbl_situacao, self.lbl_explica):
+            w.set_visible(not sim)
+        for b in self.botoes_detalhes:
+            b.set_label('Esconder detalhes' if sim else 'Mostrar detalhes')
+        self.grafico_g.simples = not sim
+        minutos = self.config['janela_grafico'] if sim and self.config['janela_grafico'] in JANELAS else 5
+        self.usar_janela(minutos)
+
+    def detalhes_mudou(self, a, valor):
+        a.set_state(valor)
+        self.config['detalhes'] = valor.get_boolean()
+        salvar_config(self.config)
+        self.mostrar_detalhes(self.config['detalhes'])
+        if self.config['detalhes'] and self.aberto('processos'):
+            self.procs = self.leitor.ler()
+        self.atualizar_telas()
 
     def gaveta(self):
         """Fechada: uma linha de texto e o ⓘ. Aberta: subabas com o resto."""
@@ -2990,9 +3063,6 @@ class Janela(Adw.ApplicationWindow):
             self.config['subaba'] = chave
             salvar_config(self.config)
         if hasattr(self, 'modo') and self.aberto(chave):   # abriu: dados frescos na hora
-            if chave == 'nucleos':   # o uso é a diferença entre duas leituras: tira a segunda logo
-                self.mapa_nucleos.antes = ler_nucleos()
-                GLib.timeout_add(700, lambda: self.atualizar_telas() or False)
             if chave in ('processos', 'guarda'):
                 self.procs = self.leitor.ler()
             self.atualizar_telas()
@@ -3170,12 +3240,6 @@ class Janela(Adw.ApplicationWindow):
             processos.append(linha)
             self.linhas_processos.append((linha, nome, barra, mem, valor, escudo))
 
-        nucleos = self.aba('nucleos', 'Núcleos')
-        self.mapa_nucleos = MapaNucleos()
-        nucleos.append(self.mapa_nucleos)
-        self.lbl_nucleos = self.rotulo('Medindo…', 'suave')
-        nucleos.append(self.lbl_nucleos)
-
         eventos = self.aba('eventos', 'Eventos')
         self.linhas_eventos = []
         for _ in range(5):
@@ -3261,13 +3325,8 @@ class Janela(Adw.ApplicationWindow):
         self.medidores_grade = medidores
         self.animando, self.barras_antes = 0, {}
 
-        cartao = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        cartao.add_css_class('cartao')
-        self.mapa_nucleos_j = MapaNucleos()
-        cartao.append(self.mapa_nucleos_j)
-        self.lbl_nucleos_j = self.rotulo('Medindo…', 'suave')
-        cartao.append(self.lbl_nucleos_j)
-        resto.append(cartao)
+        self.uso_jogo = UsoProgramas()
+        resto.append(self.uso_jogo)
 
         self.lbl_insight = Gtk.Label(xalign=0, wrap=True, max_width_chars=60)
         self.lbl_insight.add_css_class('insight')
@@ -3293,6 +3352,7 @@ class Janela(Adw.ApplicationWindow):
         modos.append(self.lbl_modo_jogo)
         resto.append(modos)
         resto.append(self.gaveta_jogo())
+        resto.append(self.botao_detalhes())
         self.resto_jogo = self.rolagem('Jogo', Gtk.ScrolledWindow(child=resto, vexpand=True,
                                                                   hscrollbar_policy=Gtk.PolicyType.NEVER))
         conteudo.append(self.resto_jogo)
@@ -3304,7 +3364,7 @@ class Janela(Adw.ApplicationWindow):
         caixa.add_css_class('gaveta')
         cabeca = Gtk.Box(spacing=8)
         cabeca.add_css_class('cabeca')
-        self.lbl_resumo_j = Gtk.Label(label='Sessão, distrações, qual jogo proteger e som', xalign=0, hexpand=True,
+        self.lbl_resumo_j = Gtk.Label(label='Opções do jogo', xalign=0, hexpand=True,
                                       ellipsize=Pango.EllipsizeMode.END)
         self.lbl_resumo_j.add_css_class('linha-resumo')
         cabeca.append(self.lbl_resumo_j)
@@ -4124,19 +4184,22 @@ class Janela(Adw.ApplicationWindow):
 
     def janela_escolhida(self, botao, minutos):
         if botao.get_active():
-            g = self.grafico_g
-            if minutos <= 15:
-                g.historico, g.horas, g.extra, g.intervalo, g.agrupar = self.historico, self.horas, self.gpus, INTERVALO, 1
-                g.pontos = minutos * 60 // INTERVALO
-            else:   # 1 h: uma média por minuto; 24 h: de 5 em 5 minutos (288 pontos, a linha continua leve)
-                g.agrupar = 1 if minutos <= 60 else 5
-                g.historico, g.horas, g.extra, g.intervalo = self.r_cpu, self.r_horas, self.r_gpu, 60 * g.agrupar
-                g.pontos = minutos // g.agrupar
-            g.queue_draw()
             self.config['janela_grafico'] = minutos
             salvar_config(self.config)
-            if hasattr(self, 'modo'):
-                self.atualizar_telas()
+            self.usar_janela(minutos if self.config['detalhes'] else 5)
+
+    def usar_janela(self, minutos):
+        g = self.grafico_g
+        if minutos <= 15:
+            g.historico, g.horas, g.extra, g.intervalo, g.agrupar = self.historico, self.horas, self.gpus, INTERVALO, 1
+            g.pontos = minutos * 60 // INTERVALO
+        else:   # 1 h: uma média por minuto; 24 h: de 5 em 5 minutos (288 pontos, a linha continua leve)
+            g.agrupar = 1 if minutos <= 60 else 5
+            g.historico, g.horas, g.extra, g.intervalo = self.r_cpu, self.r_horas, self.r_gpu, 60 * g.agrupar
+            g.pontos = minutos // g.agrupar
+        g.queue_draw()
+        if hasattr(self, 'modo'):
+            self.atualizar_telas()
 
     def preencher_jogos(self):
         if self.jogo_auto:
@@ -4372,7 +4435,7 @@ class Janela(Adw.ApplicationWindow):
     def precisa_procs(self, livre):
         """Varrer o /proc é a parte mais cara do ciclo: só varre quando alguém vai usar o resultado."""
         modo = getattr(self, 'modo', 'Normal')
-        if self.get_visible() and (modo == 'Jogo' or modo == 'Normal' and (self.aberto('processos') or self.aberto('guarda'))):
+        if self.get_visible() and modo in ('Jogo', 'Normal'):   # as duas telas dizem quem está usando o processador
             return True
         if not self.chave.get_active() or self.soneca_ate:
             return False
@@ -4702,6 +4765,10 @@ class Janela(Adw.ApplicationWindow):
             if d_t is not None:
                 self.lbl_tendencia.set_label(f'{"↑" if d_t > 0 else "↓"} {abs(d_t)}° em 15 s')
                 self.pintar(self.lbl_tendencia, ('quente', 'frio'), 'quente' if d_t > 0 else 'frio')
+            titulo_s, explica_s = situacao(cpu, self.lim['pausa'], self.freio.nivel, n, ligada)
+            self.lbl_situacao.set_label(titulo_s)
+            self.lbl_explica.set_label(explica_s)
+            self.uso_principal.mostrar(*quem_usa(self.procs.values(), os.cpu_count() or 1, UID))
             self.lbl_resumo.set_markup(self.linha_resumo())
             janela = list(self.historico)[-self.grafico_g.pontos:]
             acima = sum(t >= 80 for t in janela) * INTERVALO
@@ -4762,9 +4829,6 @@ class Janela(Adw.ApplicationWindow):
                     texto.set_tooltip_text(t)
             self.lbl_sem_eventos.set_visible(not eventos)
 
-            if self.aberto('nucleos'):
-                self.lbl_nucleos.set_label(resumo_nucleos(self.mapa_nucleos.ler()))
-
             topo = sorted(self.procs.values(), key=lambda p: -p.cpu)[:5]
             for i, (linha, nome, barra, mem, valor, escudo) in enumerate(self.linhas_processos):
                 linha.set_visible(i < len(topo))
@@ -4812,15 +4876,20 @@ class Janela(Adw.ApplicationWindow):
                                     ('≥80°C', duracao(s['acima']))):
                     self.chips_sessao[nome].set_label(valor)
                 pausadas = len(self.distracoes.pausados)
-                self.lbl_resumo_j.set_label(f'Sessão {tempo_txt}  ·  pico {s["pico"]}°  ·  média {media}°'
+                self.lbl_resumo_j.set_label('Opções do jogo' if not self.config['detalhes'] else f'Sessão {tempo_txt}  ·  pico {s["pico"]}°  ·  média {media}°'
                                             + (f'  ·  {pausadas} distraç{"ões" if pausadas > 1 else "ão"} pausada'
                                                f'{"s" if pausadas > 1 else ""}' if pausadas else ''))
-            nome_jogo = f'{jogo.nome} protegido' if jogo else 'nenhum jogo encontrado'
+            nome_jogo = f'{nome_amigavel(jogo)} protegido' if jogo else 'nenhum jogo encontrado'
             modo_txt = MODOS_JOGO[self.config['modo_jogo']][0]
-            self.lbl_status_j.set_label(f'🎮 {nome_jogo}  ·  {modo_txt}')
-            self.animar_medidores()
+            self.lbl_status_j.set_label(f'🎮 {nome_jogo}  ·  {modo_txt}' if self.config['detalhes'] else
+                                        f'{situacao(self.cpu, self.lim["pausa"], self.freio.nivel, n, ligada)[0]}'
+                                        f'  ·  {nome_jogo}')
+            if self.config['detalhes']:
+                self.animar_medidores()
+            else:
+                self.fps = None if not self.fps else self.fps
             if not self.mini:
-                self.lbl_nucleos_j.set_label(resumo_nucleos(self.mapa_nucleos_j.ler()))
+                self.uso_jogo.mostrar(*quem_usa(self.procs.values(), os.cpu_count() or 1, UID))
             if not self.mini:
                 lista = self.lista_distracoes() if self.procs else []
                 for i, (linha, nome, valor, botao) in enumerate(self.linhas_distracao):

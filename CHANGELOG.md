@@ -6,13 +6,16 @@ As versões seguem os dias do [plano](docs/plano.md). O detalhe de cada mudança
 
 ### Adicionado
 - Contramedida de **prioridade de navegador**: a aba (Firefox/Zen/Chromium) que mais pesa recebe `nice` 10 quando a CPU esquenta, antes de qualquer pausa. Sem root, sem congelar a aba. Ver [contramedidas](docs/contramedidas.md).
-- **Núcleos**: um bloco por thread, no Jogo e numa subaba do Principal, com uma frase que aponta quando o programa está preso em poucos núcleos.
+- **Quem está usando o processador**: os três programas que mais pesam, pelo nome (Minecraft, Brave, Claude), no Principal e no Jogo.
+- **Mostrar detalhes** (Ctrl+D): gaveta, janelas de tempo, medidores e números técnicos só aparecem quando pedidos.
+- O gráfico ganhou três faixas de cor; na tela simples elas têm nome (Normal, Quente, Muito quente).
 - **Anel térmico** em volta do rosto, com um risco onde começa a pausa.
 - `CLAUDE.md` com o mapa do código e `ferramentas/foto.py`, que fotografa a janela sem roubar o foco.
 
 ### Mudado
 - Os medidores do Jogo ocupam a largura da janela.
-- As subabas do Principal usam a largura do próprio nome: a janela pode ficar mais estreita (722 px).
+- As telas abrem no modo simples, com frases sem jargão sobre o que está acontecendo.
+- As subabas do Principal usam a largura do próprio nome.
 - Freio sem vaivém: se esquentar de novo até 1 min depois de soltar, segura 3,0 GHz por 5 min.
 
 ### Corrigido
