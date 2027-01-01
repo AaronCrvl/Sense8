@@ -50,7 +50,7 @@ APELIDOS_MODO = {'Gráfico': 'Normal', 'Principal': 'Normal'}           # nomes 
 ICONES_MODO = {'Normal': 'x-office-presentation-symbolic',
                'Jogo': 'applications-games-symbolic', 'Logs': 'io.github.aaroncrvl.Sense8-logs-symbolic'}
 ICONE_SONECA = 'io.github.aaroncrvl.Sense8-soneca-symbolic'
-CARTOES = ['hoje', 'semana', 'bateria', 'processos', 'eventos', 'guarda']   # subabas da gaveta, nesta ordem
+CARTOES = ['hoje', 'semana', 'bateria', 'processos', 'nucleos', 'eventos', 'guarda']   # subabas da gaveta, nesta ordem
 TEMAS = {'sistema': ('Seguir o sistema', Adw.ColorScheme.DEFAULT), 'claro': ('Claro', Adw.ColorScheme.FORCE_LIGHT),
          'escuro': ('Escuro', Adw.ColorScheme.FORCE_DARK), 'grafite': ('Grafite', Adw.ColorScheme.FORCE_DARK),
          'meia_noite': ('Meia-noite', Adw.ColorScheme.FORCE_DARK), 'papel': ('Papel', Adw.ColorScheme.FORCE_LIGHT)}
@@ -268,7 +268,7 @@ levelbar.fina trough { min-height: 6px; }
 .legenda-cpu { color: #e38c59; font-weight: 700; font-size: 12px; margin: 0 6px; }
 .legenda-gpu { color: #789ef2; font-weight: 700; font-size: 12px; }
 .legenda-gpu:not(:checked) { opacity: 0.45; }
-.humor-grande { font-size: 30px; }
+.humor-anel { font-size: 24px; }
 .humor-jogo { font-size: 40px; }
 .saudacao { font-weight: 700; font-size: 14px; }
 .tendencia { font-size: 12px; font-weight: 700; opacity: 0.75; }
@@ -344,6 +344,38 @@ def sensor(nome):
             continue
     return None
 
+
+# region Núcleos
+
+def ler_nucleos(texto=None):
+    """[(total, parado)] em jiffies de cada thread, na ordem do /proc/stat."""
+    texto = (_ler('/proc/stat', '') or '') if texto is None else texto
+    nucleos = []
+    for linha in texto.splitlines():
+        if linha.startswith('cpu') and linha[3:4].isdigit():
+            v = [int(x) for x in linha.split()[1:9]]
+            nucleos.append((sum(v), v[3] + v[4]))   # parado = idle + iowait
+    return nucleos
+
+
+def uso_nucleos(antes, agora):
+    """% ocupado de cada thread entre duas leituras."""
+    return [max(0.0, min(100.0, 100 * (1 - (p - pa) / (t - ta)))) if t > ta else 0.0
+            for (ta, pa), (t, p) in zip(antes, agora)]
+
+
+def resumo_nucleos(usos):
+    """Uma linha sobre a distribuição: é ela que mostra o jogo preso num núcleo só."""
+    if not usos:
+        return 'Medindo…'
+    media, cheios = sum(usos) / len(usos), sum(u >= 90 for u in usos)
+    if cheios and media < 50:
+        return f'{cheios} de {len(usos)} no talo e o resto folgado: o programa não divide bem o trabalho'
+    if cheios:
+        return f'{cheios} de {len(usos)} no talo · média {media:.0f}%'
+    return f'Média {media:.0f}% · o mais ocupado em {max(usos):.0f}%'
+
+# endregion
 
 # region Bateria
 
@@ -1760,6 +1792,100 @@ def cor_evento(texto):
     return 'morno' if any(x in t for x in ('alerta', 'throttle', 'freio', 'memória', 'soneca')) else None
 
 
+class AnelTermico(Gtk.Overlay):
+    """O rosto dentro de um arco que enche e muda de cor com a temperatura; o risco marca onde pausa."""
+    FRIO, CHEIO = 30, 100   # °C nas duas pontas do arco
+
+    def __init__(self, rosto):
+        super().__init__(valign=Gtk.Align.CENTER)
+        self.temp, self.pausa = None, PAUSA
+        self.area = Gtk.DrawingArea(content_width=62, content_height=62)
+        self.area.set_draw_func(self.desenhar)
+        self.set_child(self.area)
+        rosto.set_halign(Gtk.Align.CENTER)
+        self.add_overlay(rosto)
+
+    def mostrar(self, temp, pausa):
+        """Sem animação de propósito: cada quadro redesenha a janela inteira."""
+        if temp == self.temp and pausa == self.pausa:
+            return
+        self.temp, self.pausa = temp, pausa
+        self.area.queue_draw()
+
+    def desenhar(self, area, cr, w, h):
+        cx, cy, raio = w / 2, h / 2, min(w, h) / 2 - 4
+        inicio, volta = math.pi * 0.75, math.pi * 1.5
+        texto = cor_texto(area)
+        cr.set_line_width(5)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_source_rgba(texto.red, texto.green, texto.blue, 0.10)
+        cr.arc(cx, cy, raio, inicio, inicio + volta)
+        cr.stroke()
+        fracao = 0 if self.temp is None else max(0.0, min(1.0, (self.temp - self.FRIO) / (self.CHEIO - self.FRIO)))
+        if fracao:
+            cr.set_source_rgb(*cor_temp(self.temp))
+            cr.arc(cx, cy, raio, inicio, inicio + volta * fracao)
+            cr.stroke()
+        marca = inicio + volta * (self.pausa - self.FRIO) / (self.CHEIO - self.FRIO)
+        cr.set_line_width(2)
+        cr.set_source_rgba(texto.red, texto.green, texto.blue, 0.45)
+        for i, r in enumerate((raio - 3.5, raio + 3.5)):
+            (cr.line_to if i else cr.move_to)(cx + r * math.cos(marca), cy + r * math.sin(marca))
+        cr.stroke()
+
+
+class MapaNucleos(Gtk.DrawingArea):
+    """Um bloco por thread, cheio de baixo para cima conforme o uso."""
+    POR_LINHA = 8
+
+    def __init__(self):
+        super().__init__(has_tooltip=True, hexpand=True)
+        self.usos, self.antes = [], []
+        linhas = math.ceil((os.cpu_count() or 1) / self.POR_LINHA)
+        self.set_content_height(linhas * 34 + (linhas - 1) * 5)
+        self.set_draw_func(self.desenhar)
+        self.connect('query-tooltip', self.dica)
+
+    def ler(self):
+        agora = ler_nucleos()
+        if self.antes:
+            self.usos = uso_nucleos(self.antes, agora)
+            self.queue_draw()
+        self.antes = agora
+        return self.usos
+
+    def blocos(self, w, h):
+        linhas = math.ceil(len(self.usos) / self.POR_LINHA)
+        colunas = min(len(self.usos), self.POR_LINHA)
+        larg, alt = (w - 5 * (colunas - 1)) / colunas, (h - 5 * (linhas - 1)) / linhas
+        return [(i % colunas * (larg + 5), i // colunas * (alt + 5), larg, alt) for i in range(len(self.usos))]
+
+    def desenhar(self, area, cr, w, h):
+        if not self.usos:
+            return
+        texto = cor_texto(area)
+        for uso, (x, y, larg, alt) in zip(self.usos, self.blocos(w, h)):
+            arredondado(cr, x, y, larg, alt, 6)
+            cr.set_source_rgba(texto.red, texto.green, texto.blue, 0.07)
+            cr.fill_preserve()
+            cr.save()
+            cr.clip()
+            cor = COR_QUENTE if uso >= 90 else Grafico.cor if uso >= 50 else COR_FRIO
+            cr.set_source_rgba(*cor, 0.85)
+            cr.rectangle(x, y + alt * (1 - uso / 100), larg, alt * uso / 100)
+            cr.fill()
+            cr.restore()
+
+    def dica(self, area, x, y, teclado, dica):
+        if not self.usos:
+            return False
+        for i, (bx, by, larg, alt) in enumerate(self.blocos(area.get_width(), area.get_height())):
+            if bx <= x <= bx + larg and by <= y <= by + alt:
+                dica.set_text(f'Thread {i}: {self.usos[i]:.0f}% ocupada')
+                return True
+        return False
+
+
 class FaixaDia(Gtk.DrawingArea):
     """O dia em 48 pedacinhos de meia hora, pintados pelo máximo de cada um; o de agora tem contorno."""
 
@@ -2726,8 +2852,9 @@ class Janela(Adw.ApplicationWindow):
         self.lbl_cpu.add_css_class('temp-principal')
         self.caixa_heroi.append(self.lbl_cpu)
         self.lbl_humor = Gtk.Label(label='😊', valign=Gtk.Align.CENTER)
-        self.lbl_humor.add_css_class('humor-grande')
-        self.caixa_heroi.append(self.lbl_humor)
+        self.lbl_humor.add_css_class('humor-anel')
+        self.anel = AnelTermico(self.lbl_humor)
+        self.caixa_heroi.append(self.anel)
         estado = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER, hexpand=True)
         self.pil_cpu = self.pilula()
         self.pil_cpu.set_halign(Gtk.Align.START)
@@ -2833,14 +2960,16 @@ class Janela(Adw.ApplicationWindow):
         conteudo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.subabas = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vhomogeneous=False,
                                  interpolate_size=True, hhomogeneous=False)
-        seletor = Gtk.StackSwitcher(stack=self.subabas, halign=Gtk.Align.START)
-        seletor.add_css_class('subabas')
-        conteudo.append(seletor)
+        # no lugar do StackSwitcher: ele dá a todas a largura da maior e 7 abas alargavam a janela
+        self.seletor_abas, self.botoes_aba = Gtk.Box(spacing=2, halign=Gtk.Align.START), {}
+        self.seletor_abas.add_css_class('subabas')
+        conteudo.append(self.seletor_abas)
         conteudo.append(self.subabas)
         self.revela_gaveta = Gtk.Revealer(child=conteudo, transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
         caixa.append(self.revela_gaveta)
         self.montar_subabas()
         self.subabas.set_visible_child_name(self.config['subaba'] if self.config['subaba'] in CARTOES else 'hoje')
+        self.botoes_aba[self.subabas.get_visible_child_name()].set_active(True)
         self.subabas.connect('notify::visible-child-name', lambda *_: self.subaba_mudou())
         self.abrir_gaveta(self.config['gaveta'], guardar=False)
         return caixa
@@ -2856,10 +2985,14 @@ class Janela(Adw.ApplicationWindow):
 
     def subaba_mudou(self):
         chave = self.subabas.get_visible_child_name()
+        self.botoes_aba[chave].set_active(True)
         if chave != self.config['subaba']:
             self.config['subaba'] = chave
             salvar_config(self.config)
         if hasattr(self, 'modo') and self.aberto(chave):   # abriu: dados frescos na hora
+            if chave == 'nucleos':   # o uso é a diferença entre duas leituras: tira a segunda logo
+                self.mapa_nucleos.antes = ler_nucleos()
+                GLib.timeout_add(700, lambda: self.atualizar_telas() or False)
             if chave in ('processos', 'guarda'):
                 self.procs = self.leitor.ler()
             self.atualizar_telas()
@@ -2870,6 +3003,11 @@ class Janela(Adw.ApplicationWindow):
         rolar = Gtk.ScrolledWindow(child=corpo, hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
                                    max_content_height=300)
         self.subabas.add_titled(rolar, chave, titulo)
+        grupo = next(iter(self.botoes_aba.values()), None)
+        botao = Gtk.ToggleButton(label=titulo, group=grupo, active=grupo is None)
+        botao.connect('toggled', lambda b: b.get_active() and self.subabas.set_visible_child_name(chave))
+        self.seletor_abas.append(botao)
+        self.botoes_aba[chave] = botao
         return corpo
 
     def linha_resumo(self):
@@ -3008,6 +3146,7 @@ class Janela(Adw.ApplicationWindow):
             caixa_ref.append(w)
         bat.append(Gtk.Expander(label='Detalhes e referências de consumo', child=caixa_ref))
         self.subabas.get_page(bat.get_parent().get_parent()).set_visible(_BAT is not None)
+        self.botoes_aba['bateria'].set_visible(_BAT is not None)
 
         processos = self.aba('processos', 'Processos')
         self.linhas_processos = []
@@ -3030,6 +3169,12 @@ class Janela(Adw.ApplicationWindow):
                 linha.append(w)
             processos.append(linha)
             self.linhas_processos.append((linha, nome, barra, mem, valor, escudo))
+
+        nucleos = self.aba('nucleos', 'Núcleos')
+        self.mapa_nucleos = MapaNucleos()
+        nucleos.append(self.mapa_nucleos)
+        self.lbl_nucleos = self.rotulo('Medindo…', 'suave')
+        nucleos.append(self.lbl_nucleos)
 
         eventos = self.aba('eventos', 'Eventos')
         self.linhas_eventos = []
@@ -3067,8 +3212,9 @@ class Janela(Adw.ApplicationWindow):
         heroi.add_css_class('compacto')
         self.heroi_j = heroi
         self.lbl_humor_j = Gtk.Label(label='😊', valign=Gtk.Align.CENTER)
-        self.lbl_humor_j.add_css_class('humor-grande')
-        heroi.append(self.lbl_humor_j)
+        self.lbl_humor_j.add_css_class('humor-anel')
+        self.anel_j = AnelTermico(self.lbl_humor_j)
+        heroi.append(self.anel_j)
         self.lbl_cpu_j = Gtk.Label(label='--°C', valign=Gtk.Align.CENTER)
         self.lbl_cpu_j.add_css_class('temp-principal')
         heroi.append(self.lbl_cpu_j)
@@ -3102,7 +3248,8 @@ class Janela(Adw.ApplicationWindow):
         for i, nome in enumerate(dicas):
             n = Gtk.Label(label=nome, xalign=0)
             n.add_css_class('medidor-nome')
-            desenho = Gtk.Label(xalign=0, hexpand=True, use_markup=True, tooltip_text=dicas[nome])
+            desenho = Gtk.Label(xalign=0, hexpand=True, use_markup=True, tooltip_text=dicas[nome],
+                                ellipsize=Pango.EllipsizeMode.END)   # encolhe junto com a janela
             desenho.add_css_class('mono')
             desenho.add_css_class('medidor')
             valor = Gtk.Label(xalign=1, width_chars=6)
@@ -3113,6 +3260,14 @@ class Janela(Adw.ApplicationWindow):
         resto.append(medidores)
         self.medidores_grade = medidores
         self.animando, self.barras_antes = 0, {}
+
+        cartao = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        cartao.add_css_class('cartao')
+        self.mapa_nucleos_j = MapaNucleos()
+        cartao.append(self.mapa_nucleos_j)
+        self.lbl_nucleos_j = self.rotulo('Medindo…', 'suave')
+        cartao.append(self.lbl_nucleos_j)
+        resto.append(cartao)
 
         self.lbl_insight = Gtk.Label(xalign=0, wrap=True, max_width_chars=60)
         self.lbl_insight.add_css_class('insight')
@@ -3245,9 +3400,15 @@ class Janela(Adw.ApplicationWindow):
         except (TypeError, AttributeError):
             return None
 
+    def largura_medidor(self):
+        """Quantos caracteres cabem no desenho, para os medidores usarem a janela toda."""
+        desenho = self.medidores['CPU'][1]
+        caractere = desenho.create_pango_layout('━' * 10).get_pixel_size()[0] / 10
+        return max(20, min(72, int(desenho.get_width() / caractere) - 1)) if caractere else 30
+
     def desenhar_medidores(self, fase=1.0):
         """Redesenha os medidores; com fase < 1, a coluna mais nova ainda está crescendo e as barras andando."""
-        largura = 30
+        largura = self.largura_medidor()
         cpus = list(self.historico)[-largura:]
         gpus = [g for g in list(self.gpus)[-largura:] if g is not None]
         if cpus and fase < 1:
@@ -3731,6 +3892,7 @@ class Janela(Adw.ApplicationWindow):
         self.aplicar_chave()
         if modo == 'Jogo':
             self.preencher_jogos()
+            GLib.timeout_add(400, lambda: self.desenhar_medidores() or False)   # já com a largura de verdade
         if modo == 'Logs':
             self.carregar_logs()
         self.atualizar_telas()
@@ -4435,6 +4597,8 @@ class Janela(Adw.ApplicationWindow):
         for caixa in (self.caixa_heroi, self.heroi_j):
             self.pintar(caixa, ('frio-fundo', 'morno-fundo', 'quente-fundo'), f'{estado}-fundo')
         self.mostrar_temperatura(cpu)
+        for anel in (self.anel, self.anel_j):
+            anel.mostrar(cpu, self.lim['pausa'])
         titulo = f'{cpu}°C · {NOME}' if cpu is not None else NOME   # aparece no Alt+Tab
         if self.get_title() != titulo:
             self.set_title(titulo)
@@ -4598,6 +4762,9 @@ class Janela(Adw.ApplicationWindow):
                     texto.set_tooltip_text(t)
             self.lbl_sem_eventos.set_visible(not eventos)
 
+            if self.aberto('nucleos'):
+                self.lbl_nucleos.set_label(resumo_nucleos(self.mapa_nucleos.ler()))
+
             topo = sorted(self.procs.values(), key=lambda p: -p.cpu)[:5]
             for i, (linha, nome, barra, mem, valor, escudo) in enumerate(self.linhas_processos):
                 linha.set_visible(i < len(topo))
@@ -4652,6 +4819,8 @@ class Janela(Adw.ApplicationWindow):
             modo_txt = MODOS_JOGO[self.config['modo_jogo']][0]
             self.lbl_status_j.set_label(f'🎮 {nome_jogo}  ·  {modo_txt}')
             self.animar_medidores()
+            if not self.mini:
+                self.lbl_nucleos_j.set_label(resumo_nucleos(self.mapa_nucleos_j.ler()))
             if not self.mini:
                 lista = self.lista_distracoes() if self.procs else []
                 for i, (linha, nome, valor, botao) in enumerate(self.linhas_distracao):

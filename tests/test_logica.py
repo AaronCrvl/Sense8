@@ -120,5 +120,17 @@ class TestResumo(unittest.TestCase):
         self.assertEqual(m.juntar(list(range(12)), 5, lambda c: c[-1]), [6, 11])
 
 
+class TestNucleos(unittest.TestCase):
+    def test_uso_por_thread_ignora_o_total(self):
+        antes = m.ler_nucleos('cpu  9 9 9 9 9 9 9 9\ncpu0 10 0 10 70 10 0 0 0\ncpu1 0 0 0 100 0 0 0 0\nintr 1\n')
+        agora = m.ler_nucleos('cpu0 100 0 10 80 10 0 0 0\ncpu1 0 0 0 200 0 0 0 0\n')
+        self.assertEqual(m.uso_nucleos(antes, agora), [90.0, 0.0])
+
+    def test_resumo_aponta_o_nucleo_no_talo(self):
+        self.assertIn('não divide bem', m.resumo_nucleos([100] + [10] * 15))
+        self.assertTrue(m.resumo_nucleos([20, 40]).startswith('Média 30%'))
+        self.assertEqual(m.resumo_nucleos([]), 'Medindo…')
+
+
 if __name__ == '__main__':
     unittest.main()
