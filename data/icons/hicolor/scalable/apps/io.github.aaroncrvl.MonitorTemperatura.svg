@@ -1,27 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <defs>
-    <radialGradient id="fundo" cx="0.35" cy="0.2" r="1">
-      <stop offset="0" stop-color="#2c2c2c"/>
-      <stop offset="0.6" stop-color="#0e0e0e"/>
-      <stop offset="1" stop-color="#000"/>
-    </radialGradient>
-    <!-- a cor do "8" vai de frio (em cima) a quente (embaixo): é um termômetro -->
-    <linearGradient id="calor" x1="0" y1="24" x2="0" y2="104" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#4fd8ff"/>
-      <stop offset="0.45" stop-color="#ffd23f"/>
-      <stop offset="1" stop-color="#ff4b2b"/>
-    </linearGradient>
-    <filter id="brilho" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="3.6"/>
-    </filter>
-  </defs>
-  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#fundo)"/>
-  <rect x="8.75" y="8.75" width="110.5" height="110.5" rx="27.25" fill="none" stroke="#fff" stroke-opacity="0.14" stroke-width="1.5"/>
-  <g id="oito" fill="none" stroke="url(#calor)" stroke-linecap="round">
-    <circle cx="64" cy="42" r="15.5" stroke-width="9"/>
-    <path d="M48.4 98.6 A23 23 0 1 1 79.6 98.6" stroke-width="9"/>
-    <line x1="64" y1="80" x2="76" y2="70" stroke-width="5"/>
-  </g>
-  <use href="#oito" filter="url(#brilho)" opacity="0.55"/>
-  <circle cx="64" cy="80" r="5" fill="#fff"/>
-</svg>
+<defs>
+<!-- o "8" vai de frio (em cima) a quente (embaixo): um termômetro; os arcos são o sensor -->
+<linearGradient id="fundo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#262b3d"/><stop offset="1" stop-color="#0b0d14"/></linearGradient>
+<linearGradient id="calor" x1="0" y1="24" x2="0" y2="106" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#46e0ff"/><stop offset="0.5" stop-color="#ffd23f"/><stop offset="1" stop-color="#ff3d2e"/></linearGradient>
+<radialGradient id="aura" cx="64" cy="82" r="56" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ff5a2b" stop-opacity="0.38"/><stop offset="1" stop-color="#ff5a2b" stop-opacity="0"/></radialGradient>
+</defs>
+<rect x="6" y="6" width="116" height="116" rx="30" fill="url(#fundo)"/>
+<rect x="6" y="6" width="116" height="116" rx="30" fill="url(#aura)"/>
+<rect x="6.75" y="6.75" width="114.5" height="114.5" rx="29.25" fill="none" stroke="#fff" stroke-opacity="0.14" stroke-width="1.5"/>
+<g fill="none" stroke="url(#calor)" stroke-width="13"><circle cx="64" cy="43" r="15"/><circle cx="64" cy="81" r="21"/></g>
+<circle cx="64" cy="81" r="7.5" fill="#fff"/><g fill="none" stroke="url(#calor)" stroke-width="5" stroke-linecap="round">
+<path d="M33 30 A34 34 0 0 0 33 56" /><path d="M95 30 A34 34 0 0 1 95 56"/></g></svg>
