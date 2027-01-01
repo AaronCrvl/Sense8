@@ -37,6 +37,7 @@ class TestTextos(unittest.TestCase):
         self.assertIn('teto da tela', m.insight(70, 84, fps=60, hz=60))
         self.assertTrue(m.insight(60, 84).startswith('Tudo folgado'))
         self.assertIn('tomada', m.insight(70, 84, uso_gpu=99, na_bateria=True))
+        self.assertNotIn('shader', m.insight(70, 84, na_bateria=True, jogando=False))
         self.assertIn('modo Shaders', m.insight(78, 84, uso_gpu=99, modo_jogo='turbo'))
         self.assertIn('placa de vídeo', m.insight(78, 84, uso_gpu=99, modo_jogo='shaders'))
         self.assertIn('2 telas', m.insight(60, 84, uso_gpu=99, telas=2))

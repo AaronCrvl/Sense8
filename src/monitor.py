@@ -491,8 +491,10 @@ def fps_mangohud(agora=None):
 
 
 def insight(cpu, pausa, uso_gpu=None, cpu_jogo=None, nivel_freio=0, mhz_freio=None, ram=0, fps=None, hz=None,
-            na_bateria=False, telas=1, modo_jogo=None):
+            na_bateria=False, telas=1, modo_jogo=None, jogando=True):
     """Uma frase só, a mais útil agora: o que está segurando o desempenho (ou que está tudo folgado)."""
+    if na_bateria and not jogando:
+        return 'Na bateria: o TLP limita CPU e GPU. Para jogar, ligue na tomada'
     if na_bateria:
         return 'Na bateria: o TLP limita CPU e GPU e o shader roda bem abaixo do normal. Ligue na tomada'
     if nivel_freio and mhz_freio:
@@ -4629,7 +4631,8 @@ class Janela(Adw.ApplicationWindow):
                                                      self.freio.nivel, FREIO_MHZ[self.freio.nivel], self.ram,
                                                      self.fps, hz, na_bateria=bool(b and b['status'] == 'Discharging'),
                                                      telas=self.get_display().get_monitors().get_n_items(),
-                                                     modo_jogo=self.config['modo_jogo']))
+                                                     modo_jogo=self.config['modo_jogo'],
+                                                     jogando=bool(jogo and self.jogo_real)))
             texto_p, estilo_p = self.previsao()
             self.pil_previsao_j.set_label(texto_p)
             self.pintar(self.pil_previsao_j, PILULAS, estilo_p)
