@@ -402,6 +402,7 @@ PERFIS = {
 EPP_PT = {'performance': 'desempenho', 'balance_performance': 'equilibrado', 'balance_power': 'economia',
           'power': 'economia máxima', 'default': 'padrão'}
 FREIO_MHZ = [None, 3000, 2200, 1600]   # degraus do freio de CPU, antes de pausar qualquer processo
+FREIO_VAIVEM, FREIO_SEGURA = 60, 300   # s: voltou a esquentar tão rápido? segura o 1º degrau
 BATERIA_BAIXA = 20                     # % : no Automático, abaixo disso vai para Economia máxima
 
 
@@ -596,10 +597,12 @@ def ghz(mhz):
 class Freio:
     """Limita a frequência da CPU em degraus: sobe um a cada 10 s de calor (5 s se já passou da pausa),
     desce um a cada 20 s de alívio e solta tudo de uma vez quando esfria bem abaixo da retomada.
-    Só quando já está no último degrau e o calor continua é que as contramedidas pausam processos."""
+    Só quando já está no último degrau e o calor continua é que as contramedidas pausam processos.
+    Se esquentar de novo até 1 min depois de soltar (jogo pesado), segura o primeiro degrau por 5 min."""
 
     def __init__(self, segundos=SEGUNDOS):
         self.nivel = 0
+        self.soltou_em, self.segura_ate = None, 0
         self.ajustar(PAUSA, RETOMA)
         self.quente = Sustentado(lambda t: t >= self.sobe, segundos)
         self.fervendo = Sustentado(lambda t: t >= self.sobe + 4, segundos / 2)
@@ -612,16 +615,21 @@ class Freio:
     def passo(self, temp, agora):
         rapido = self.fervendo.alimentar(temp, agora)
         if (self.quente.alimentar(temp, agora) or rapido) and self.nivel < len(FREIO_MHZ) - 1:
+            if self.nivel == 0 and self.soltou_em is not None and agora - self.soltou_em <= FREIO_VAIVEM:
+                self.segura_ate = agora + FREIO_SEGURA
             self.nivel += 1
             self.quente.zerar()
             self.fervendo.zerar()
             return 'subiu'
         if self.gelado.alimentar(temp, agora) and self.nivel > 1:   # esfriou de verdade: não precisa descer degrau por degrau
             self.soltar()
+            self.soltou_em = agora
             return 'soltou'
-        if self.frio.alimentar(temp, agora) and self.nivel > 0:
+        if self.frio.alimentar(temp, agora) and self.nivel > (1 if agora < self.segura_ate else 0):
             self.nivel -= 1
             self.frio.zerar()
+            if self.nivel == 0:
+                self.soltou_em = agora
             return 'desceu'
         return None
 

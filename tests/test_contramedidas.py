@@ -19,6 +19,20 @@ class TestFreio(unittest.TestCase):
         self.assertEqual(f.passo(67, 30), 'soltou')
         self.assertEqual(f.nivel, 0)
 
+    def test_freio_que_volta_logo_depois_de_soltar_segura_no_primeiro_degrau(self):
+        f = m.Freio()
+        f.ajustar(84, 72)
+        f.passo(85, 0)
+        self.assertEqual(f.passo(85, 5), 'subiu')
+        f.passo(72, 10)
+        self.assertEqual(f.passo(72, 30), 'desceu')   # soltou tudo
+        f.passo(85, 35)
+        self.assertEqual(f.passo(85, 40), 'subiu')    # 10 s depois já estava quente de novo
+        f.passo(72, 50)
+        self.assertIsNone(f.passo(72, 70))            # agora fica em 3,0 GHz
+        self.assertEqual(f.nivel, 1)
+        self.assertEqual(f.passo(72, 340), 'desceu')  # passaram os 5 min
+
 
 class TestContramedidas(unittest.TestCase):
     def setUp(self):
