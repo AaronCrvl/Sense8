@@ -5,6 +5,7 @@ As versões seguem os dias do [plano](docs/plano.md). O detalhe de cada mudança
 ## [1.4.0]
 
 ### Adicionado
+- Contramedida de **prioridade de navegador**: a aba (Firefox/Zen/Chromium) que mais pesa recebe `nice` 10 quando a CPU esquenta, antes de qualquer pausa. Sem root, sem congelar a aba. Ver [contramedidas](docs/contramedidas.md).
 - **Núcleos**: um bloco por thread, no Jogo e numa subaba do Principal, com uma frase que aponta quando o programa está preso em poucos núcleos.
 - **Anel térmico** em volta do rosto, com um risco onde começa a pausa.
 - `CLAUDE.md` com o mapa do código e `ferramentas/foto.py`, que fotografa a janela sem roubar o foco.
@@ -17,7 +18,6 @@ As versões seguem os dias do [plano](docs/plano.md). O detalhe de cada mudança
 ### Corrigido
 - O app de desktop do Claude (e o que ele abre) podia ser pausado; agora nunca é.
 - Sem jogo aberto, o insight da bateria não fala mais em shader.
-- Contramedida de **prioridade de navegador**: a aba (Firefox/Zen/Chromium) que mais pesa recebe `nice` 10 quando a CPU esquenta, antes de qualquer pausa. Sem root, sem congelar a aba. Ver [contramedidas](docs/contramedidas.md).
 
 ## [1.3.2]
 
