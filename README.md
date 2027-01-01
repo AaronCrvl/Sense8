@@ -4,62 +4,42 @@ Monitor de temperatura para Linux, com contramedidas automáticas contra o calor
 
 **Python 3 · GTK4 · libadwaita · D-Bus · polkit · `/proc` e `/sys`**
 
-| Principal | Núcleos | Jogo |
+| Principal | Com detalhes | Jogo |
 |---|---|---|
-| ![Principal](docs/imagens/principal.png) | ![Núcleos](docs/imagens/principal-detalhes.png) | ![Jogo](docs/imagens/jogo.png) |
+| ![Principal](docs/imagens/principal.png) | ![Detalhes](docs/imagens/principal-detalhes.png) | ![Jogo](docs/imagens/jogo.png) |
 
-## Problema e solução
+## Por que fiz
 
-Meu notebook esquentava até travar durante jogos e builds. O Sense8 lê os sensores a cada 3 s e reage em degraus:
+Meu notebook esquentava até travar jogando e compilando. O Sense8 olha a temperatura a cada 3 segundos e age antes disso:
 
-1. freia a frequência da CPU (3,0 → 2,2 → 1,6 GHz) e, se esquentar de novo logo depois de soltar, segura o freio por 5 min;
-2. baixa a prioridade da aba de navegador mais pesada;
-3. se não for suficiente, pausa o processo mais pesado, sem matar nada;
-4. quando a temperatura cai, retoma tudo, um processo por vez.
+1. deixa o processador um pouco mais lento;
+2. diminui a prioridade da aba mais pesada do navegador;
+3. se não bastar, pausa o programa mais pesado, sem fechar nada;
+4. quando esfria, volta tudo ao normal.
 
-## O que dá para ver
+## O que ele mostra
 
-- **Gráfico** de 1 min a 24 h, com as linhas de limite.
-- **Anel térmico** em volta do rosto, com um risco onde começa a pausa.
-- **Núcleos:** um bloco por thread, que mostra quando o programa está preso em poucos núcleos.
-- **Modo Jogo:** medidores em caracteres, uma frase sobre o que segura o desempenho e os modos de energia.
-- **Logs** do sistema traduzidos para linguagem de dev.
+- Como está a temperatura e o que ele está fazendo.
+- Quem está usando o processador, pelo nome: Minecraft, navegador, VS Code.
+- Um modo Jogo, com uma dica do que está segurando o desempenho.
+- O resto (histórico, bateria, processos, medidores) só se você pedir, em **Mostrar detalhes**.
 
-## Resultados nesta máquina
+## Na minha máquina
 
-Notebook Vaio VJFE69F11X, Ryzen 7 5825U (16 threads), GPU integrada e 7,2 GiB de RAM. Os números saem dos registros do próprio Sense8 (`guarda.log` e o resumo de cada dia), lidos em 01/01/2027.
+Testado em um Ryzen 7 de 16 threads com 8 GB.
 
-| O que foi medido | Resultado |
-|---|---|
-| Acionamentos do freio de CPU desde dezembro de 2026 | 253 |
-| Efeito típico de um acionamento (medianas) | de 87 °C para 70,5 °C em 33 s |
-| Processos pausados enquanto o freio atuava | nenhum |
-| Pausas nos 7 dias de 25 a 31/12 | 0, mesmo com picos de 90 °C em dois deles |
-| Tempo acima de 80 °C nesses 7 dias | 46 min, 37 deles em 30/12 |
-| Quem mais pesava quando o freio entrou | `java`, em 113 acionamentos |
-| Custo do monitor em segundo plano | 0,29% de CPU e 74 MiB (versão 1.4) |
+- O processador foi desacelerado 253 vezes. Em geral, caiu de 87 °C para 70 °C em cerca de 30 segundos.
+- Nesse meio tempo, nenhum programa precisou ser pausado.
+- Em segundo plano ele usa menos de 1% do processador e uns 75 MB de memória.
 
-Na prática, nesses 253 acionamentos bastou baixar o clock: nenhum programa precisou ser congelado enquanto o freio atuava.
+Não medi a máquina sem o Sense8, então não sei dizer quantos graus ele economiza.
 
-**O que esses números não mostram:**
+## Como é por dentro
 
-- Não há medição desta máquina sem o Sense8, então não dá para dizer quantos graus ele economiza em relação a não ter nada.
-- A queda de temperatura também inclui os casos em que a carga acabou sozinha.
-- Em 159 dos 253 acionamentos, o freio voltou menos de 1 min depois de soltar. A versão 1.4 ataca esse vaivém, mas o efeito dela ainda não foi medido.
-
-## Destaques técnicos
-
-- **Sem dependências de monitoramento:** processos e sensores lidos direto do `/proc` e do `/sys`, sem `psutil` nem `lm-sensors`.
-- **Contramedidas seguras:**
-  - `SIGSTOP`/`SIGCONT` com retomada escalonada e anti-vaivém;
-  - nunca pausa a janela em foco, o jogo, a sessão gráfica ou o app do Claude.
-- **Privilégio mínimo:** um ajudante root aceita só uma lista fechada de valores, liberado por uma regra do polkit ([segurança](docs/seguranca.md)).
-- **Leve de verdade:** 0,3% de CPU e cerca de 74 MiB em segundo plano, medidos a cada mudança.
-- **Dois processos:**
-  - a janela em GTK4;
-  - o indicador na barra, em GTK3 + AppIndicator.
-  - Os dois conversam pelo D-Bus.
-- **Testes** com `unittest` para a lógica das contramedidas, sem precisar de tela.
+- Lê tudo direto do Linux, sem instalar ferramentas de sensor.
+- Nunca pausa o que você está usando: a janela da frente, o jogo, o sistema ou o Claude.
+- A parte que precisa de administrador só aceita uma lista fechada de comandos ([segurança](docs/seguranca.md)).
+- A lógica de proteção tem testes.
 
 ## Rodar
 
