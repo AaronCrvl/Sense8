@@ -5,7 +5,7 @@
 Linux com GNOME e Python 3 (eu uso o 3.11, no X11; no Wayland a janela funciona, mas a proteção da janela em foco e o modo mini sempre no topo não). No Debian/Ubuntu:
 
 ```bash
-sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-ayatanaappindicator3-0.1
+sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-ayatanaappindicator3-0.1
 ```
 
 - `gir1.2-ayatanaappindicator3-0.1`: só para o indicador na barra. No GNOME também precisa da extensão [AppIndicator](https://extensions.gnome.org/extension/615/appindicator-support/) (no Ubuntu já vem).
@@ -36,8 +36,16 @@ O freio de CPU também depende do `cpufreq` com `energy_performance_preference` 
 
 ## Instalação
 
+### Pelo pacote .deb
+
+Baixe o `sense8.deb` da [última release](https://github.com/AaronCrvl/Sense8/releases/latest) e rode `sudo apt install ./sense8.deb`. O app fica em `/usr/share/sense8/`. Para a parte root (opcional): `pkexec sh /usr/share/sense8/sistema/instalar.sh`. Remover o pacote não remove essa parte: ela sai com `sudo rm /usr/local/bin/sense8-energia /etc/polkit-1/rules.d/50-sense8.rules`.
+
+Para montar o pacote você mesmo: `ferramentas/pacote.sh`.
+
+### Pelo código-fonte
+
 ```bash
-git clone <url-do-repo> Sense8
+git clone https://github.com/AaronCrvl/Sense8.git Sense8
 cd Sense8
 ./install.sh
 ```

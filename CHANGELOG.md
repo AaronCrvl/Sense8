@@ -2,6 +2,14 @@
 
 As versões seguem os dias do [plano](docs/plano.md). O detalhe de cada mudança está no histórico do git.
 
+## [1.4.1]
+
+### Adicionado
+- Pacote `.deb` em cada release, com link de download no README.
+
+### Mudado
+- Logo novo: o "8" termômetro, mais cheio, com os arcos do sensor.
+
 ## [1.4.0]
 
 ### Adicionado

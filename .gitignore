@@ -15,3 +15,4 @@ venv/
 # Saídas locais (gráficos exportados, CSV, estado de teste)
 *.csv
 /tmp/
+dist/

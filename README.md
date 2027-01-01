@@ -1,8 +1,24 @@
+<p align="center"><img src="data/icons/hicolor/scalable/apps/io.github.aaroncrvl.MonitorTemperatura.svg" width="128" alt="Logo do Sense8"></p>
+
 # Sense8
 
 Monitor de temperatura para Linux, com contramedidas automáticas contra o calor. Ele freia a CPU e pausa processos antes que o notebook chegue ao limite.
 
 **Python 3 · GTK4 · libadwaita · D-Bus · polkit · `/proc` e `/sys`**
+
+## Baixar e testar
+
+**[⬇ Baixar para Linux (.deb)](https://github.com/AaronCrvl/Sense8/releases/latest/download/sense8.deb)**
+
+Para Debian 12+ e Ubuntu 23.04+. Na pasta do download:
+
+```bash
+sudo apt install ./sense8.deb
+```
+
+Depois procure **Sense8** no menu. Para remover: `sudo apt remove sense8`.
+
+A leitura de temperatura é feita para hardware AMD. Em Intel ou NVIDIA a CPU e a GPU aparecem como `--` ([detalhes](docs/instalacao.md#limitação-de-hardware)).
 
 | Principal | Com detalhes | Jogo |
 |---|---|---|
@@ -41,11 +57,11 @@ Não medi a máquina sem o Sense8, então não sei dizer quantos graus ele econo
 - A parte que precisa de administrador só aceita uma lista fechada de comandos ([segurança](docs/seguranca.md)).
 - A lógica de proteção tem testes.
 
-## Rodar
+## Rodar pelo código-fonte
 
 ```bash
-sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-ayatanaappindicator3-0.1
-git clone <url-do-repo> Sense8 && cd Sense8
+sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-ayatanaappindicator3-0.1
+git clone https://github.com/AaronCrvl/Sense8.git && cd Sense8
 ./install.sh          # ou, sem instalar: python3 src/monitor.py
 python3 -m unittest
 ```

@@ -18,3 +18,13 @@ jobs:
       - run: python3 ferramentas/releases.py
         env:
           GH_TOKEN: ${{ github.token }}
+      # o .deb vai na release mais nova; se ela já tem um, fica como está
+      - name: Anexar o pacote .deb
+        run: |
+          tag=v$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' CHANGELOG.md | head -n 1)
+          if ! gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx sense8.deb; then
+            ferramentas/pacote.sh
+            gh release upload "$tag" dist/sense8.deb
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
