@@ -24,6 +24,8 @@ O `Freio` limita a frequência máxima da CPU em três degraus: **3,0 GHz → 2,
 - **Desce** um degrau a cada 20 s abaixo de `retoma + 4` (76°C).
 - **Solta tudo de uma vez** quando fica 10 s abaixo de `retoma - 4` (68°C): esfriou de verdade, não precisa descer degrau por degrau.
 
+- **Sem vaivém:** se esquentar de novo até 1 min depois de soltar tudo (jogo pesado), ele segura o primeiro degrau por 5 min antes de soltar outra vez.
+
 Enquanto o freio não estiver no último degrau, nenhum processo é pausado (`pausar_ok`). Na prática, o freio resolve quase sempre e ninguém precisa parar.
 
 Se o app tinha um perfil de energia escolhido (Economia, por exemplo), o freio usa o menor entre os dois limites. Ao sair, o freio é sempre solto.
@@ -45,7 +47,7 @@ Se a CPU continua acima da pausa por 10 s (e o freio já está no máximo), o Se
 Quem pode ser pausado (`candidatos`):
 
 - só processos do seu usuário, com linha de comando e que não estejam já parados;
-- nunca o próprio Sense8, as sessões do Claude e tudo que roda dentro delas;
+- nunca o próprio Sense8, as sessões do Claude (terminal e app de desktop) e tudo que roda dentro delas;
 - nunca a sessão gráfica, o áudio e afins (`SESSAO_NOMES`, `SESSAO_PREFIXOS`, `SESSAO_CMD`: GNOME, Xorg, PipeWire, systemd, Steam, e também os serviços sem `gnome-` no nome: `dconf-service`, `gjs`, contas online `goa-*`, chaves `gcr-*`/`ssh-agent`, Bluetooth `obexd`);
 - nunca o jogo protegido do modo Jogo, nem os filhos e os pais dele;
 - nunca os nomes que você marcou com o escudo ("Nunca pausar");

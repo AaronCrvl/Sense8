@@ -38,8 +38,8 @@ Nada de `ps`, `sensors` ou `psutil`: tudo é lido direto dos arquivos do kernel,
 
 | Modo | Para quê |
 |---|---|
-| **Principal** (`Normal` no código) | Gráfico grande de 1, 5 ou 15 min com CPU e GPU, previsão de quando chega no limite, marcas dos eventos, congelar, salvar PNG e exportar CSV. Embaixo, a gaveta: uma linha de resumo com ⓘ e, aberta, as subabas Hoje, 7 dias, Bateria, Processos, Eventos e Guarda, que só se atualizam quando estão visíveis. |
-| **Jogo** | Detecta o jogo (Minecraft, Steam, Wine/Proton) e protege ele. Medidores em caracteres (CPU e GPU em ▁▂▃▅▇, uso da GPU, RAM e FPS em barras ━━╸──) que se mexem a cada leitura, um insight do gargalo e os modos Não mexer, Silencioso, Equilibrado e Turbo, cada um dizendo o que muda. Sessão, distrações, qual jogo e som ficam numa gaveta; modo mini sempre no topo. |
+| **Principal** (`Normal` no código) | Gráfico grande de 1, 5 ou 15 min com CPU e GPU, previsão de quando chega no limite, marcas dos eventos, congelar, salvar PNG e exportar CSV. Embaixo, a gaveta: uma linha de resumo com ⓘ e, aberta, as subabas Hoje, 7 dias, Bateria, Processos, Núcleos, Eventos e Guarda, que só se atualizam quando estão visíveis. |
+| **Jogo** | Detecta o jogo (Minecraft, Steam, Wine/Proton) e protege ele. Medidores em caracteres (CPU e GPU em ▁▂▃▅▇, uso da GPU, RAM e FPS em barras ━━╸──) que se mexem a cada leitura, o mapa de núcleos (do `/proc/stat`, só com ele na tela), um insight do gargalo e os modos Não mexer, Silencioso, Shaders, Equilibrado e Turbo, cada um dizendo o que muda. Sessão, distrações, qual jogo e som ficam numa gaveta; modo mini sempre no topo. |
 | **Logs** | O que importa no journal, em linguagem de dev (OOM kill, parada de aplicação, throttle, SIGSTOP/SIGCONT), com o processo, snap, flatpak ou serviço que disparou cada um, e os erros (prioridade ≤ 3) sem regra em Outros. |
 
 Cada modo lembra o próprio tamanho de janela.
